@@ -1,6 +1,6 @@
 // TLC Rf計測：オフラインでも起動できるようにするための仕組み（サービスワーカー）
 // アプリを更新したら VERSION の数字を上げてください。次に開いたときに新しい版へ入れ替わります。
-const VERSION = 'tlc-rf-v11';
+const VERSION = 'tlc-rf-v15';
 const APP = ['./', './index.html', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png'];
 

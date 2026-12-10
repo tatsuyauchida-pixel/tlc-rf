@@ -1,0 +1,1238 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#6a3df0">
+<meta name="description" content="TLCプレートの写真からRf値を測るアプリ">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="TLC Rf">
+<title>TLC Rf計測</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;700;900&display=swap">
+<style>
+/* VOICE: 実験台の道具。静かで正確、迷わせない
+   IDEA: シリカゲルのTLCプレートそのもの。鉛筆の原点線、青い溶媒先端、UVで光る紫のスポット
+   PICTURE: 読み込んだプレート写真が主役。測る操作そのものが画面の中心
+   COLOUR and TYPE: シリカの白と鉛筆の黒、溶媒先端の青、UVの紫を1点だけ。Zen Kaku Gothic New
+   LAYOUT: 左に大きくプレート、右に手順と結果。600px以下は縦積み */
+:root{color-scheme:light dark;--bg:light-dark(#f3f2ed,#15161a);--panel:light-dark(#ffffff,#1f2026);--ink:light-dark(#1d1d1f,#ecebe6);--mute:light-dark(#66655f,#a3a29b);--line:light-dark(#dddbd2,#34353d);--uv:#6a3df0;--front:#1f6fd1;--pencil:light-dark(#2b2b2b,#d9d8d2)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Zen Kaku Gothic New",system-ui,sans-serif;overflow-x:clip}
+button,input,select{font:inherit;color:inherit}
+button{min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--panel);padding:0 16px;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:3px solid var(--uv);outline-offset:2px}
+button.primary{background:var(--uv);border-color:var(--uv);color:#fff;font-weight:700}
+button:disabled{opacity:.45;cursor:default}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body class="noimg">
+
+<style>
+header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:calc(16px + env(safe-area-inset-top)) max(3vw,16px,env(safe-area-inset-right)) 16px max(3vw,16px,env(safe-area-inset-left));border-bottom:1px solid var(--line)}
+header h1{font-size:22px;margin:0;font-weight:900;letter-spacing:.02em}
+header h1 span{color:var(--uv)}
+header .sp{flex:1}
+.camBtn.pc{display:none}
+.toRecs{color:var(--ink);font-weight:700;text-decoration:none;padding:10px 12px;border-radius:10px}
+.toRecs:hover{background:var(--panel)}
+.wrap{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:20px;padding:20px max(3vw,16px);max-width:1400px;margin:0 auto}
+@media(max-width:900px){.wrap{grid-template-columns:minmax(0,1fr)}}
+</style>
+<header>
+  <h1>TLC <span>Rf</span> 計測</h1>
+  <div class="sp"></div>
+  <a href="#records" id="toRecs" class="toRecs" hidden>保存した記録</a>
+  <button id="shoot" type="button" class="camBtn">カメラで撮影</button>
+  <button class="primary" id="pick" type="button">写真を選ぶ</button>
+  <input type="file" id="file" accept="image/*" hidden>
+  <input type="file" id="cam" accept="image/*" capture="environment" hidden>
+</header>
+
+<div class="wrap">
+
+<style>
+.stage{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:14px;min-height:420px;display:grid;place-items:center;overflow:hidden}
+#view{display:block;touch-action:none;cursor:crosshair;max-width:100%;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+@media(max-width:600px){header{gap:8px;flex-wrap:nowrap}header h1{font-size:18px;white-space:nowrap}header button{padding:0 10px;font-size:14px}header .toRecs{display:none}.stage{min-height:300px}#tools button{flex:1 1 40%}#alignbar button{flex:1 1 20%;padding:0 6px}#alignbar #confirm{flex:1 1 100%}#alignbar #reguess,#alignbar #tiltFix{flex:1 1 45%}#alignbar .tiltsl{order:2;flex:1 1 100%}#alignbar #confirm{order:-1}}
+#loupe{position:absolute;width:128px;height:128px;border-radius:50%;border:3px solid var(--uv);box-shadow:0 6px 20px rgba(0,0,0,.35);pointer-events:none;display:none;background:#000}
+.spotdel{position:absolute;z-index:3;min-height:36px;padding:0 12px;border-radius:999px;border:0;background:#c8371e;color:#fff;font-size:14px;font-weight:700;box-shadow:0 3px 10px rgba(0,0,0,.3)}
+.zoomer{position:absolute;right:10px;top:10px;display:flex;align-items:center;gap:4px;padding:4px;border-radius:12px;background:rgba(20,20,24,.72);backdrop-filter:blur(6px);z-index:2}
+.zoomer button{min-height:40px;min-width:40px;padding:0 10px;border:0;background:transparent;color:#fff;font-size:18px;border-radius:8px}
+.zoomer button:hover{background:rgba(255,255,255,.14)}
+.zoomer #zfFit,.zoomer #zfMk{font-size:14px}
+.zoomer #zfMk[aria-pressed=false]{opacity:.5;text-decoration:line-through}
+.zoomer span{color:#fff;font-size:13px;min-width:44px;text-align:center;font-variant-numeric:tabular-nums}
+.empty{text-align:center;padding:32px 20px}
+.empty h2{font-size:24px;margin:16px 0 6px}
+.empty p{color:var(--mute);margin:0 0 18px}
+.empty .tip{font-size:14px;max-width:34em;margin:6px auto 18px}
+.empty .row{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+.dragging .stage{outline:3px dashed var(--uv);outline-offset:-10px}
+.dragging .stage::after{content:'ここに離すと読み込みます';position:absolute;inset:0;display:grid;place-items:center;background:color-mix(in srgb,var(--uv) 14%,transparent);font-weight:700;font-size:20px;color:var(--uv);pointer-events:none}
+.tools{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.modebar{display:none;gap:6px;margin-bottom:10px}
+.modebar .step{flex:1;justify-content:center;padding:0 6px;font-size:14px;gap:6px}
+.modebar .step .n{width:22px;height:22px;font-size:13px}
+@media(max-width:900px){.modebar{display:flex}}
+.sens,.chk{display:flex;align-items:center;gap:6px;min-height:44px;font-size:14px;color:var(--mute)}
+.sens select{min-height:40px;border-radius:8px;border:1px solid var(--line);background:var(--panel);padding:0 8px;font-size:16px}
+.chk input{width:20px;height:20px;accent-color:var(--uv)}
+.tiltsl{display:flex;align-items:center;gap:8px;min-height:44px;font-size:14px;color:var(--mute);flex:1 1 260px}
+.tiltsl input{flex:1;accent-color:var(--uv);min-height:44px}
+.tiltsl output{min-width:3.6em;text-align:right;font-variant-numeric:tabular-nums;color:var(--ink)}
+.aligning .modebar,.noimg .modebar{display:none!important}
+.plate{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+.plate label{display:grid;gap:4px;font-size:13px;color:var(--mute)}
+.plate span{display:flex;align-items:center;gap:6px;color:var(--ink)}
+.plate input{width:100%;min-height:44px;border:1px solid var(--line);border-radius:10px;padding:0 10px;background:var(--bg);font-size:16px;color:var(--ink)}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 18px;border-radius:10px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:9}
+.toast.on{opacity:1}
+</style>
+<section>
+  <div class="modebar" aria-label="操作の切り替え">
+    <button class="step" data-mode="origin" type="button"><span class="n">1</span>原点</button>
+    <button class="step" data-mode="front" type="button"><span class="n">2</span>先端</button>
+    <button class="step" data-mode="spot" type="button"><span class="n">3</span>スポット</button>
+  </div>
+  <div class="stage" id="stage">
+    <div class="empty" id="empty">
+      <svg width="150" height="190" viewBox="0 0 150 190" aria-hidden="true">
+        <rect x="20" y="8" width="110" height="174" rx="6" fill="#fbfaf6" stroke="#cfccbf" stroke-width="2"/>
+        <line x1="26" y1="30" x2="124" y2="30" stroke="#1f6fd1" stroke-width="2"/>
+        <line x1="26" y1="158" x2="124" y2="158" stroke="#2b2b2b" stroke-width="1.5" stroke-dasharray="5 4"/>
+        <circle cx="50" cy="100" r="7" fill="#6a3df0" opacity=".55"/><circle cx="50" cy="72" r="5" fill="#6a3df0" opacity=".35"/>
+        <circle cx="75" cy="118" r="7" fill="#6a3df0" opacity=".55"/><circle cx="100" cy="100" r="7" fill="#6a3df0" opacity=".55"/><circle cx="100" cy="118" r="6" fill="#6a3df0" opacity=".4"/>
+      </svg>
+      <h2>TLCの写真を読み込む</h2>
+      <p>カメラで撮影するか、写真を選ぶ・ドロップ・貼り付け（Ctrl+V / ⌘V）で読み込みます</p>
+      <p class="tip" id="camTip">撮影のコツ：真上から、TLC板を画面の縦いっぱいに。影や照明の映り込みを避けると検出が安定します。</p>
+      <div class="row"><button class="primary camBtn" id="shoot2" type="button">カメラで撮影</button><button class="primary" id="pick2" type="button">写真を選ぶ</button><button id="sample" type="button">サンプルで試す</button></div>
+    </div>
+    <canvas id="view" hidden></canvas>
+    <canvas id="loupe" width="128" height="128"></canvas>
+    <button id="spotDel" class="spotdel" type="button" hidden>✕ 削除</button>
+    <div class="zoomer" id="zoomer" hidden>
+      <button id="zfOut" type="button" aria-label="縮小">－</button>
+      <span id="zPct">100%</span>
+      <button id="zfIn" type="button" aria-label="拡大">＋</button>
+      <button id="zfFit" type="button" aria-label="全体表示">全体</button>
+      <button id="zfMk" type="button" aria-pressed="true" aria-label="印の表示切り替え">印</button>
+    </div>
+  </div>
+  <div class="tools" id="alignbar" hidden>
+    <button id="tiltFix" type="button">傾きを自動補正</button>
+    <label class="tiltsl">回転 <input id="tiltR" type="range" min="-25" max="25" step="0.1" value="0" aria-label="回転の角度"><output id="tiltV">0.0°</output></label>
+    <label class="tiltsl">大きさ <input id="zoomA" type="range" min="-150" max="150" step="1" value="0" aria-label="写真の大きさ"><output id="zoomAV">100%</output></label>
+    <button id="reguess" type="button">線を自動で探す</button>
+    <button id="confirm" type="button" class="primary">確定してスポット検出</button>
+  </div>
+  <div class="tools" id="tools" hidden>
+    <button id="mFit" type="button">全体表示</button>
+    <label class="tiltsl">拡大 <input id="zoomM" type="range" min="0" max="300" step="1" value="0" aria-label="表示の拡大率"><output id="zoomMV">100%</output></label>
+    <button id="realign" type="button" hidden>位置合わせに戻る</button>
+    <button id="undo" type="button">元に戻す</button>
+    <button id="auto" type="button" class="primary">自動検出</button>
+    <label class="sens">レーン <select id="laneMode"><option value="3" selected>レーン設定どおりに判定</option><option value="free">自由（すべて表示）</option></select></label>
+    <label class="sens">感度 <select id="sens"><option value="1.2">低</option><option value="0.8" selected>中</option><option value="0.6">高</option><option value="0.45">最高</option></select></label>
+    <label class="chk"><input type="checkbox" id="autoOn" checked> 読み込み時にガイド線へ合わせる</label>
+    <button id="clear" type="button">印をすべて消す</button>
+  </div>
+</section>
+
+<style>
+aside{display:flex;flex-direction:column;gap:16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
+.card h3{margin:0 0 10px;font-size:17px}
+.steps{display:grid;gap:8px}
+.step{display:flex;align-items:center;gap:10px;text-align:left;width:100%;justify-content:flex-start}
+.step .n{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;background:var(--bg);font-weight:700;flex:none}
+.step.on{border-color:var(--uv);box-shadow:inset 0 0 0 1px var(--uv)}
+.step.on .n{background:var(--uv);color:#fff}
+.step.done .n{background:light-dark(#dff3e4,#1e3a26);color:light-dark(#1d6b35,#8fe0a6)}
+.step .sw{margin-left:auto;width:22px;height:4px;border-radius:2px}
+.hint{color:var(--mute);font-size:14px;margin:10px 0 0}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left}
+th{font-size:13px;color:var(--mute);font-weight:400}
+td.rf{text-align:right;font-weight:700;font-size:18px;white-space:nowrap}
+td input{width:100%;min-height:36px;border:1px solid var(--line);border-radius:8px;padding:0 8px;background:var(--bg);font-size:16px}
+td .del{min-height:36px;padding:0 10px}
+.none{color:var(--mute);font-size:14px}
+.field{display:grid;gap:4px;margin-top:12px;font-size:14px;color:var(--mute)}
+.field input{min-height:44px;border:1px solid var(--line);border-radius:10px;padding:0 10px;background:var(--bg);font-size:16px;color:var(--ink)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.chips button{min-height:34px;padding:0 10px;border-radius:999px;font-size:13px;background:var(--bg)}
+.chips button.on{border-color:var(--uv);color:var(--uv);font-weight:700}
+.field textarea{min-height:76px;border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--bg);font:inherit;font-size:16px;color:var(--ink);resize:vertical}
+.lanes summary{display:flex;align-items:baseline;gap:10px;cursor:pointer;list-style:none;flex-wrap:wrap}
+.lanes summary::-webkit-details-marker{display:none}
+.lanes summary h3{margin:0}
+.lanes summary::after{content:'▾';margin-left:auto;color:var(--mute)}
+.lanes[open] summary::after{content:'▴'}
+#laneSum{color:var(--mute);font-size:13px}
+.lrow{display:grid;grid-template-columns:28px minmax(0,1fr) minmax(0,1.6fr) 44px;gap:6px;align-items:center;margin-top:10px}
+.lrow .n{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;background:var(--bg);font-weight:700}
+.lrow input,.lrow select{min-height:40px;border:1px solid var(--line);border-radius:8px;padding:0 8px;background:var(--bg);font-size:16px;color:var(--ink);width:100%}
+.lrow .code{grid-column:2/4}
+.lrow .code input{font-size:14px}
+.lrow button{min-height:40px;padding:0}
+.acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.sum{display:grid;gap:6px;margin:0 0 12px;padding:12px;border-radius:10px;background:var(--bg)}
+.sum div{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
+.sum b{font-size:20px;font-variant-numeric:tabular-nums}
+.sum .k{color:var(--mute);font-size:14px}
+.sum .st{font-weight:700}.sum .st.left{color:#c8371e}.sum .st.gone{color:light-dark(#1d6b35,#8fe0a6)}
+td.lane{font-size:13px;color:var(--mute);white-space:nowrap}
+tr.muted td{opacity:.55}
+.warn{color:#c8371e;font-size:14px;margin:8px 0 0}
+</style>
+<aside>
+  <div class="card" id="alignCard" hidden>
+    <h3>位置合わせ</h3>
+    <p class="hint" style="margin:0">写真を動かして、プレートの<b>原点線を黒い点線</b>に、<b>溶媒先端を青い線</b>に重ねてください。スポットは明るい枠の内側だけで検出します。</p>
+    <ul class="hint" style="padding-left:1.2em;margin:8px 0 0">
+      <li>1本指（マウス）でドラッグ：移動</li>
+      <li>2本指でつまむ・ひねる：拡大と回転</li>
+      <li>マウスホイール：拡大　Shift＋ホイール：回転</li>
+      <li>下のスライダーで回転と大きさを微調整（横向きの写真は2本指でひねるか、Shift＋ホイールで回します）</li>
+    </ul>
+    <div class="plate">
+      <label>プレート幅<span><input id="pw" type="number" min="0.5" max="20" step="0.1" inputmode="decimal"> cm</span></label>
+      <label>展開距離（原点〜先端）<span><input id="pd" type="number" min="0.5" max="20" step="0.1" inputmode="decimal"> cm</span></label>
+    </div>
+    <p class="hint">合ったら「確定してスポット検出」を押します。</p>
+  </div>
+  <div class="card" id="stepCard">
+    <h3>手順</h3>
+    <div class="steps">
+      <button class="step" data-mode="origin" type="button"><span class="n">1</span>原点線をタップ<span class="sw" style="background:var(--pencil)"></span></button>
+      <button class="step" data-mode="front" type="button"><span class="n">2</span>溶媒先端をタップ<span class="sw" style="background:var(--front)"></span></button>
+      <button class="step" data-mode="spot" type="button"><span class="n">3</span>スポットの中心をタップ<span class="sw" style="background:var(--uv)"></span></button>
+    </div>
+    <p class="hint" id="hint">まず写真を読み込んでください。</p>
+  </div>
+  <div class="card">
+    <h3>展開条件</h3>
+    <label class="field">記録名<input id="title" placeholder="例: 化合物3 反応2時間後" autocomplete="off"></label>
+    <label class="field">展開溶媒<input id="solvent" list="solvList" placeholder="例: Hex/EtOAc = 3/1" autocomplete="off"></label>
+    <div class="chips" id="solvChips" aria-label="よく使う展開溶媒"></div>
+    <datalist id="solvList"></datalist>
+    <label class="field">発色<input id="stain" list="stainList" placeholder="例: UV 254 nm, アニスアルデヒド" autocomplete="off"></label>
+    <div class="chips" id="stainChips" aria-label="発色法"></div>
+    <datalist id="stainList"></datalist>
+    <label class="field">メモ<textarea id="memo" rows="3" placeholder="反応時間、サンプル名、気づいたことなど"></textarea></label>
+  </div>
+  <details class="card lanes" id="laneCard">
+    <summary><h3>レーン設定</h3><span id="laneSum"></span></summary>
+    <div id="laneRows"></div>
+    <div class="acts"><button id="laneAdd" type="button">＋ レーンを追加</button><button id="laneReset" type="button">標準（基質／co／反応）に戻す</button></div>
+    <p class="hint">役割：<b>基準</b>＝比べる元のスポット（基質・標品）。<b>反応・サンプル</b>＝基準と違うスポットを「新しいスポット」として出す。<b>co-spot</b>と<b>使わない</b>＝結果に出さない。<br>設定はこのブラウザに記憶され、保存した記録にも一緒に残ります。</p>
+  </details>
+  <div class="card">
+    <h3>結果</h3>
+    <div id="summary"></div>
+    <div id="result"><p class="none">スポットをタップすると、ここにRf値が並びます。</p></div>
+    <p class="warn" id="warn" hidden></p>
+    <div class="acts">
+      <button id="store" type="button" class="primary" disabled hidden>保存</button>
+      <button id="storeNew" type="button" hidden>別の記録として保存</button>
+      <button id="copy" type="button" disabled>表をコピー</button>
+      <button id="save" type="button" disabled hidden>注釈付き画像を保存</button>
+    </div>
+  </div>
+</aside>
+</div>
+<style>
+.records{max-width:1400px;margin:0 auto;padding:8px max(3vw,16px) 48px}
+.records .head{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 12px}
+.records h2{font-size:22px;margin:0;font-weight:900}
+.records .note{color:var(--mute);font-size:14px}
+.records input{min-height:44px;border:1px solid var(--line);border-radius:10px;padding:0 12px;background:var(--panel);font-size:16px;color:var(--ink);margin-left:auto;width:min(320px,100%)}
+.bk{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 14px}
+.records .note{margin:0 0 10px}
+.rlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
+.rec{display:grid;grid-template-columns:72px minmax(0,1fr);gap:12px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:10px;text-align:left;cursor:pointer;position:relative}
+.rec.cur{border-color:var(--uv);box-shadow:inset 0 0 0 1px var(--uv)}
+.rec img{width:72px;height:96px;object-fit:cover;border-radius:8px;background:var(--bg)}
+.rec b{display:block;padding-right:76px;font-size:15px;line-height:1.3;overflow-wrap:anywhere}
+.rec small{display:block;color:var(--mute);font-size:13px;line-height:1.4}
+.rec .rf{font-size:13px;margin-top:4px;font-variant-numeric:tabular-nums}
+.rec .x{position:absolute;right:6px;top:6px;min-height:32px;padding:0 10px;font-size:13px;background:var(--panel)}
+.rec .x.arm{border-color:#c8371e;color:#c8371e;font-weight:700}
+.empty2{color:var(--mute);padding:20px 0}
+</style>
+<section class="records" id="records" hidden>
+  <div class="head"><h2>保存した記録</h2><input id="rsearch" type="search" placeholder="記録名・溶媒・メモで検索" aria-label="記録を検索"></div>
+  <p class="note" id="rnote"></p>
+  <div class="bk"><button id="bkOut" type="button">バックアップを書き出す</button><button id="bkIn" type="button">バックアップを読み込む</button><input type="file" id="bkFile" accept="application/json,.json" hidden></div>
+  <div class="rlist" id="rlist"></div>
+</section>
+<style>
+.camview{position:fixed;inset:0;z-index:20;background:#000;display:flex;flex-direction:column}
+.camview video{flex:1;min-height:0;width:100%;object-fit:contain;background:#000}
+.camview canvas{position:absolute;left:0;top:0;pointer-events:none}
+.camview .camhint{position:absolute;left:0;right:0;top:calc(10px + env(safe-area-inset-top));margin:0 auto;width:max-content;max-width:92vw;color:#fff;background:rgba(0,0,0,.55);padding:6px 12px;border-radius:10px;font-size:14px;text-align:center}
+.cambar{display:flex;align-items:center;justify-content:space-around;padding:14px 16px calc(14px + env(safe-area-inset-bottom));background:#000}
+.cambar button{background:rgba(255,255,255,.12);border:0;color:#fff;min-width:84px}
+.cambar .snap{width:72px;height:72px;min-width:72px;border-radius:50%;background:#fff;border:5px solid rgba(255,255,255,.45);background-clip:padding-box}
+.cambar .snap:active{transform:scale(.94)}
+</style>
+<div class="camview" id="camView" hidden>
+  <video id="camVideo" playsinline muted autoplay></video>
+  <canvas id="camOverlay"></canvas>
+  <p class="camhint">TLC板の原点線を黒い点線に、溶媒先端を青い線に合わせて撮影</p>
+  <div class="cambar">
+    <button id="camClose" type="button">閉じる</button>
+    <button id="camSnap" class="snap" type="button" aria-label="撮影"></button>
+    <button id="camFlip" type="button">切替</button>
+  </div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const view=$('view'),stage=$('stage'),loupe=$('loupe'),vctx=view.getContext('2d'),lctx=loupe.getContext('2d');
+const MAXPX=3600; // 読み込む写真の長辺の上限（保存画像の細かさに効く）
+let work=null,scale=1,mode='origin',drag=null,sel=-1,sens=.8;
+/* 位置合わせ：写真(raw)を行列Mで枠(FW×FH)に写す。ガイド線は枠の決まった高さ */
+const FH=1200,GF=150,GO=1020,SIDE=110;
+/* 枠の横幅はプレートの実寸（幅と展開距離）の比で決める */
+let plateW=1.5,plateD=3.5,FW=900,GL=70,GR=830;
+try{const v=JSON.parse(localStorage.getItem('tlc-plate')||'null');if(v&&v.w>0&&v.d>0){plateW=v.w;plateD=v.d}}catch(e){}
+function setPlate(){const bw=Math.round((GO-GF)*plateW/plateD);FW=bw+SIDE*2;GL=SIDE;GR=SIDE+bw}
+setPlate();
+let laneMode='3';const TOL=.04;
+/* 表示の拡大（測定画面）：vz 倍、左上を vx,vy(CSS px) ずらす */
+let vz=1,vx=0,vy=0,raf=0,pinching=false,pending=null;
+function req(){if(!raf)raf=requestAnimationFrame(()=>{raf=0;draw()})}
+let raw=null,rawMean='#888',M=new DOMMatrix(),phase='measure',aligned=false;const ptrs=new Map();
+let st={origin:null,front:null,spots:[]};
+const hist=[];
+const C={pencil:'#2b2b2b',front:'#1f6fd1',uv:'#6a3df0'};let showMarks=true,exporting=false; // exporting：保存画像を描いている間（ラベルの背景を濃くして読みやすく）
+
+function toast(t){const e=$('toast');e.textContent=t;e.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.remove('on'),2200)}
+function snap(){hist.push(JSON.stringify(st));if(hist.length>80)hist.shift()}
+function rf(y){const o=st.origin,f=st.front;if(o==null||f==null||o<=f)return null;return (o-y)/(o-f)}
+const fmt=v=>v==null?'—':v.toFixed(2);
+/* レーンごとに並べる：x が近いものを同じレーンにまとめ、レーン内は原点に近い順 */
+function order(){
+  if(laneMode==='3'&&normLanes(st.lanes)&&st.spots.length){
+    const out=st.spots.map((s,i)=>i).sort((a,b)=>laneOf(st.spots[a].x)-laneOf(st.spots[b].x)||st.spots[a].y-st.spots[b].y);
+    const num={};out.forEach((i,k)=>num[i]=k+1);return{out,num};
+  }
+  const idx=st.spots.map((s,i)=>i).sort((a,b)=>st.spots[a].x-st.spots[b].x);
+  const tol=work?work.width*.04:30,lanes=[];let last=-1e9;
+  idx.forEach(i=>{const x=st.spots[i].x;if(x-last>tol)lanes.push([]);lanes[lanes.length-1].push(i);last=x});
+  const out=[];lanes.forEach(l=>l.sort((a,b)=>st.spots[b].y-st.spots[a].y).forEach(i=>out.push(i)));
+  const num={};out.forEach((i,k)=>num[i]=k+1);return{out,num};
+}
+
+/* ---------- レーン判定 ----------
+   レーンごとに名前と役割を設定できる（初期設定は 1:基質 / 2:co / 3:反応）
+   役割 ref:基質・標品（比べる基準） co:co-spot（結果に出さない） sample:反応・サンプル（新しいスポットを探す） skip:使わない */
+const ROLES={ref:'基準（基質・標品）',sample:'反応・サンプル',co:'co-spot',skip:'使わない'};
+const LANE_DEF=[{name:'基質',role:'ref',code:'SM'},{name:'co',role:'co',code:''},{name:'反応',role:'sample',code:''}];
+let laneCfg=(()=>{try{const v=JSON.parse(localStorage.getItem('tlc-lanes')||'null');if(Array.isArray(v)&&v.length&&v.length<=6)return v}catch(e){}return JSON.parse(JSON.stringify(LANE_DEF))})();
+const roleOf=j=>(laneCfg[j-1]||{}).role||'skip';
+const laneName=j=>`${j} ${(laneCfg[j-1]||{}).name||''}`.trim();
+const refCode=j=>{const c=laneCfg[j-1]||{};return (c.code||'').trim()||c.name||'基準'};
+function normLanes(L){if(!L)return null;if(L.b)return L;if(L.b1!=null){const w=L.b2-L.b1;return{b:[L.b1,L.b2],x0:L.b1-w,x1:L.b2+w}}return null}
+/* スポットの x の並びで大きな隙間を (レーン数-1) 個探してレーンに分け、だめなら幅を等分する */
+function computeLanes(spots,xa,xb,N){
+  N=N||laneCfg.length;const span=Math.max(1,xb-xa);
+  if(N<=1)return{b:[],x0:xa,x1:xb};
+  const xs=spots.map(s=>s.x).sort((p,q)=>p-q);
+  if(xs.length>=N){
+    const gaps=[];for(let i=1;i<xs.length;i++)gaps.push({g:xs[i]-xs[i-1],m:(xs[i]+xs[i-1])/2});
+    gaps.sort((p,q)=>q.g-p.g);
+    if(gaps.length>=N-1&&gaps[N-2].g>span*.25/N)return{b:gaps.slice(0,N-1).map(o=>o.m).sort((p,q)=>p-q),x0:xa,x1:xb};
+  }
+  return{b:Array.from({length:N-1},(_,j)=>xa+span*(j+1)/N),x0:xa,x1:xb};
+}
+function laneOf(x){const L=normLanes(st.lanes);if(!L)return 0;let i=0;while(i<L.b.length&&x>=L.b[i])i++;return i+1}
+function laneCenters(){const L=normLanes(st.lanes);if(!L)return[];const e=[L.x0,...L.b,L.x1];return e.slice(0,-1).map((v,j)=>(v+e[j+1])/2)}
+function classify(){
+  if(laneMode!=='3'||!st.spots.length)return null;
+  const N=laneCfg.length;st.lanes=normLanes(st.lanes);
+  if(!st.lanes||st.lanes.b.length!==N-1)st.lanes=computeLanes(st.spots,st.lanes?st.lanes.x0:0,st.lanes?st.lanes.x1:(work?work.width:1),N);
+  const info=st.spots.map(s=>{const lane=laneOf(s.x);return{lane,rf:rf(s.y),role:roleOf(lane)}});
+  const refs=[],refLanes=[];for(let j=1;j<=N;j++)if(roleOf(j)==='ref')refLanes.push(j);
+  for(let j=1;j<=N;j++){if(roleOf(j)!=='ref')continue;
+    const ids=info.map((v,i)=>i).filter(i=>info[i].lane===j).sort((p,q)=>(info[q].rf??0)-(info[p].rf??0));
+    ids.forEach((i,k)=>{info[i].kind='sm';info[i].auto=ids.length>1?`${refCode(j)}-${k+1}`:refCode(j);if(info[i].rf!=null)refs.push({rf:info[i].rf,code:info[i].auto,lane:j})})}
+  for(let j=1;j<=N;j++){if(roleOf(j)!=='sample')continue;let pn=0;
+    info.map((v,i)=>i).filter(i=>info[i].lane===j).sort((p,q)=>(info[q].rf??0)-(info[p].rf??0)).forEach(i=>{
+      const r=info[i].rf,m=r==null?null:refs.filter(o=>Math.abs(o.rf-r)<TOL).sort((p,q)=>Math.abs(p.rf-r)-Math.abs(q.rf-r))[0];
+      if(m){info[i].kind='smr';info[i].refLane=m.lane;info[i].auto=m.lane===refLanes[0]?`${m.code}(残)`:`${m.code}と一致`}else{info[i].kind='p';info[i].auto=`P${++pn}`}})}
+  info.forEach(v=>{if(!v.kind){v.kind='co';v.auto=(laneCfg[v.lane-1]||{}).name||'—'}});
+  return info;
+}
+
+/* ---------- 画像の読み込み ---------- */
+function setImage(src,preset){
+  const w=src.width,h=src.height,k=Math.min(1,MAXPX/Math.max(w,h));
+  raw=document.createElement('canvas');raw.width=Math.round(w*k);raw.height=Math.round(h*k);
+  const rg=raw.getContext('2d',{willReadFrequently:true});rg.drawImage(src,0,0,raw.width,raw.height);
+  const t=document.createElement('canvas');t.width=t.height=1;const tg=t.getContext('2d',{willReadFrequently:true});tg.drawImage(raw,0,0,1,1);
+  const d=tg.getImageData(0,0,1,1).data;rawMean=`rgb(${d[0]},${d[1]},${d[2]})`;
+  st={origin:null,front:null,spots:[]};hist.length=0;sel=-1;
+  curId=null;curImg=null;imgDirty=true;$('title').value='';$('memo').value='';if(typeof updStoreBtns==='function')updStoreBtns();if(typeof renderRecs==='function')renderRecs();
+  $('empty').hidden=true;view.hidden=false;document.body.classList.remove('noimg');
+  if(preset){const g2=guess();if(guess.ok){M=g2;guess.cam=false} // 撮影した写真で線が見つかれば、傾きも含めて自動で合わせる
+    else{const k2=raw.width/src.width;M=preset.multiply(new DOMMatrix().scale(1/k2));guess.ok=true;guess.wide=false;guess.cam=true}startAlign()}
+  else if($('autoOn').checked){guess.cam=false;M=guess();startAlign()}
+  else{aligned=false;work=raw;phase='measure';resetView();showPhase();setMode('origin');fit();renderTable()}
+}
+/* ---------- 位置合わせ ---------- */
+/* 傾きの推定：原点線・溶媒先端が見つかればその傾き、なければTLC板の左右の縁の傾き（どちらも「横線の傾き」として度で返す） */
+function edgeTilt(img,around){ // around：線の角度が分かっているときは、その±5°だけで板の縁を探す（定規などの別の直線を拾わないため）
+  const a=Math.min(1,480/Math.max(img.width,img.height)),w=Math.max(8,Math.round(img.width*a)),h=Math.max(8,Math.round(img.height*a));
+  const c=document.createElement('canvas');c.width=w;c.height=h;const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(img,0,0,w,h);
+  const px=g.getImageData(0,0,w,h).data,L=new Float32Array(w*h);for(let i=0;i<w*h;i++)L[i]=.299*px[i*4]+.587*px[i*4+1]+.114*px[i*4+2];
+  const gx=new Float32Array(w*h);for(let y=0;y<h;y++)for(let x=1;x<w-1;x++){const v=Math.abs(L[y*w+x+1]-L[y*w+x-1]);gx[y*w+x]=v>12?v:0}
+  const score=deg=>{const t=Math.tan(deg*Math.PI/180),col=new Float32Array(w);
+    for(let y=0;y<h;y++){const dx=Math.round(-(y-h/2)*t);for(let x=0;x<w;x++){const xx=x+dx;if(xx>0&&xx<w-1)col[x]+=gx[y*w+xx]}}
+    const idx=[...col.keys()].sort((p,q)=>col[q]-col[p]);const a1=idx[0];const a2=idx.find(i=>Math.abs(i-a1)>w*.05);
+    const mean=col.reduce((p,q)=>p+q,0)/w;return{v:col[a1]+(a2!=null?col[a2]:0),pk:col[a1],mean}};
+  let best=-1,bd=0,info=null;const tryD=d=>{const r=score(d);if(r.v>best*1.0005+1e-6){best=r.v;bd=d;info=r}};
+  (around!=null?Array.from({length:21},(_,i)=>+(Math.round(around*2)/2+(i-10)*.5).toFixed(2)):[0,...Array.from({length:100},(_,i)=>(Math.floor(i/2)+1)*.5*(i%2?-1:1))]).forEach(tryD);
+  const c0=bd;[.1,-.1,.2,-.2,.3,-.3,.4,-.4].forEach(d=>tryD(+(c0+d).toFixed(2)));
+  return{deg:bd,ok:!!info&&info.pk>info.mean*3&&info.pk>h*8};
+}
+function estimateTilt(img){
+  // 鉛筆線が見つかれば、その角度の近くで板の縁を探して縁の角度を使う（手描きの線は板と平行とは限らないため）
+  let r=null;try{r=analyze(img,{noSpots:true})}catch(x){}
+  if(r&&(r.origin!=null||r.front!=null)){const L=Math.atan(r.tan||0)*180/Math.PI;let e=null;try{e=edgeTilt(img,L)}catch(x){}
+    return e&&e.ok?{deg:e.deg,ok:true,src:'板の縁'}:{deg:L,ok:true,src:'線'}}
+  let e=null;try{e=edgeTilt(img)}catch(x){}
+  return e&&e.ok?{deg:e.deg,ok:true,src:'板の縁'}:{deg:0,ok:false,src:''};
+}
+function guess(){
+  let r=null;try{r=analyze(raw,{noSpots:true})}catch(e){}
+  if(r&&r.origin!=null&&r.front!=null){
+    const t=r.tan||0,cx=r.oc!=null?r.oc:(r.xa+r.xb)/2,oy=r.origin+(cx-raw.width/2)*t,fy=r.front+(cx-raw.width/2)*t; // 原点線の中央＝板の中央
+    let deg=Math.atan(t)*180/Math.PI;
+    try{const e=edgeTilt(raw,deg);if(e.ok)deg=e.deg}catch(x){} // 傾きは板の縁を優先（線の角度の近くだけで探す）
+    guess.tilt=deg;const rad=deg*Math.PI/180,sc=(GO-GF)/((oy-fy)*Math.cos(rad));
+    guess.wide=(r.pw||r.xb-r.xa)*Math.cos(Math.atan(t))*sc>(GR-GL)*1.3; // 傾いていると線どうしが左右にずれるので、1本ずつの長さで判定
+    guess.ok=true;return new DOMMatrix().translate(FW/2,GO).rotate(-deg).scale(sc).translate(-cx,-oy);
+  }
+  guess.ok=false;guess.wide=false;guess.tilt=0;
+  // 線が見つからないとき：板の縁から傾きだけ直して、枠の中央に収める
+  let deg=0;try{const e=edgeTilt(raw);if(e.ok)deg=e.deg;else if(r&&(r.origin!=null||r.front!=null))deg=Math.atan(r.tan||0)*180/Math.PI}catch(e2){}guess.tilt=deg;
+  const rd=Math.abs(deg)*Math.PI/180,bw=raw.width*Math.cos(rd)+raw.height*Math.sin(rd),bh=raw.width*Math.sin(rd)+raw.height*Math.cos(rd);
+  const s=Math.min(FW/bw,FH/bh);
+  return new DOMMatrix().translate(FW/2,FH/2).rotate(-deg).scale(s).translate(-raw.width/2,-raw.height/2);
+}
+function renderFrame(){
+  const g=work.getContext('2d');g.setTransform(1,0,0,1,0,0);g.fillStyle=rawMean;g.fillRect(0,0,FW,FH);
+  g.setTransform(M.a,M.b,M.c,M.d,M.e,M.f);g.drawImage(raw,0,0);g.setTransform(1,0,0,1,0,0);
+}
+function startAlign(){
+  phase='align';alignBase=Math.sqrt(Math.abs(M.a*M.d-M.b*M.c))||1;aligned=true;
+  if(!work||work===raw||work.width!==FW){work=document.createElement('canvas');work.width=FW;work.height=FH}
+  st={origin:null,front:null,spots:[]};hist.length=0;sel=-1;
+  renderFrame();resetView();showPhase();fit();renderTable();
+  toast(guess.cam?'撮影時のガイドで合わせました。必要なら微調整してください':!guess.ok?(Math.abs(guess.tilt||0)>=.1?`線が見つからないので、板の縁から傾きを${Math.abs(guess.tilt).toFixed(1)}°補正しました。写真を動かして2本のガイド線に合わせてください`:'写真を動かして、2本のガイド線に合わせてください'):guess.wide?`プレートが枠より広いようです。プレート幅（今は${plateW} cm）を確認してください`:'線を自動で合わせました。ずれていたら写真を動かして調整してください');
+}
+function showPhase(){
+  const al=phase==='align';document.body.classList.toggle('aligning',al);
+  $('alignbar').hidden=!al;$('tools').hidden=al;$('alignCard').hidden=!al;$('stepCard').hidden=al;
+  $('realign').hidden=al||!aligned;$('zoomer').hidden=!work;view.style.cursor=al?'grab':'crosshair';
+}
+function nudge(D){M=D.multiply(M);req()}
+const ctr=()=>({x:FW/2,y:(GF+GO)/2});
+function about(p,deg,k){return new DOMMatrix().translate(p.x,p.y).rotate(deg).scale(k).translate(-p.x,-p.y)}
+function confirmAlign(){
+  imgDirty=true;renderFrame();resetView();phase='measure';st={origin:GO,front:GF,spots:[]};
+  showPhase();runAuto();
+}
+function validMask(w,h,a){
+  const c=document.createElement('canvas');c.width=w;c.height=h;const g=c.getContext('2d',{willReadFrequently:true});
+  g.fillStyle='#000';g.fillRect(0,0,w,h);g.setTransform(M.a*a,M.b*a,M.c*a,M.d*a,M.e*a,M.f*a);
+  const mx=raw.width*.03,my=raw.height*.03;g.fillStyle='#fff';g.fillRect(mx,my,raw.width-2*mx,raw.height-2*my);
+  const d=g.getImageData(0,0,w,h).data,m=new Uint8Array(w*h);for(let i=0;i<w*h;i++)m[i]=d[i*4]>127?1:0;return m;
+}
+function loadFile(f){
+  if(!f||!isImage(f)){toast('画像ファイルを選んでください');return}
+  const url=URL.createObjectURL(f),img=new Image();
+  img.onload=()=>{setImage(img);URL.revokeObjectURL(url)};
+  img.onerror=()=>{toast(/\.hei[cf]$/i.test(f.name||'')?'HEIC形式はこのブラウザで開けません。JPEGで保存し直すか「写真を選ぶ」から選んでください':'この画像は読み込めませんでした');URL.revokeObjectURL(url)};
+  img.src=url;
+}
+function makeSample(){
+  const c=document.createElement('canvas');c.width=600;c.height=900;const g=c.getContext('2d');
+  const bg=g.createLinearGradient(0,0,600,900);bg.addColorStop(0,'#f7f6f0');bg.addColorStop(1,'#e9e7dd');
+  g.fillStyle='#8d8a80';g.fillRect(0,0,600,900);g.fillStyle=bg;g.fillRect(40,20,520,860);
+  for(let i=0;i<4000;i++){g.fillStyle=`rgba(120,115,100,${Math.random()*.06})`;g.fillRect(40+Math.random()*520,20+Math.random()*860,2,2)}
+  g.strokeStyle='#555';g.lineWidth=2;g.beginPath();g.moveTo(60,780);g.lineTo(540,780);g.stroke();
+  g.strokeStyle='rgba(90,110,140,.5)';g.lineWidth=3;g.beginPath();g.moveTo(40,96);g.lineTo(560,92);g.stroke();
+  const blob=(x,y,r,a)=>{const rg=g.createRadialGradient(x,y,0,x,y,r);rg.addColorStop(0,`rgba(70,40,120,${a})`);rg.addColorStop(1,'rgba(70,40,120,0)');g.fillStyle=rg;g.beginPath();g.ellipse(x,y,r*1.15,r,0,0,7);g.fill()};
+  [[160,470,22,.85],[160,300,16,.5],[300,610,20,.8],[440,470,22,.8],[440,610,18,.7]].forEach(b=>blob(...b));
+  g.fillStyle='#444';g.font='bold 30px sans-serif';[['SM',160],['P',300],['co',440]].forEach(([t,x])=>g.fillText(t,x-18,830));
+  setImage(c);
+}
+
+
+/* ---------- 自動検出 ----------
+   1) 縮小画像で背景色をぼかしで推定し、背景との色の差 D を出す
+   2) 横幅の広い範囲で細く濃い行 → 原点線・溶媒先端
+   3) 線の間にある、背景と違う色のかたまり → スポット */
+function analyze(img,opt){
+  opt=opt||{};
+  const a=Math.min(1,640/Math.max(img.width,img.height)),w=Math.max(8,Math.round(img.width*a)),h=Math.max(8,Math.round(img.height*a));
+  const c=document.createElement('canvas');c.width=w;c.height=h;const g=c.getContext('2d',{willReadFrequently:true});
+  g.drawImage(img,0,0,w,h);const px=g.getImageData(0,0,w,h).data,n=w*h;
+  const ch=[new Float32Array(n),new Float32Array(n),new Float32Array(n)];
+  for(let i=0;i<n;i++){ch[0][i]=px[i*4];ch[1][i]=px[i*4+1];ch[2][i]=px[i*4+2]}
+  const blur=(src,r)=>{ // 積分画像による平均
+    const I=new Float64Array((w+1)*(h+1));
+    for(let y=0;y<h;y++){let row=0;for(let x=0;x<w;x++){row+=src[y*w+x];I[(y+1)*(w+1)+x+1]=I[y*(w+1)+x+1]+row}}
+    const out=new Float32Array(n);
+    for(let y=0;y<h;y++){const y0=Math.max(0,y-r),y1=Math.min(h,y+r+1);for(let x=0;x<w;x++){const x0=Math.max(0,x-r),x1=Math.min(w,x+r+1);
+      out[y*w+x]=(I[y1*(w+1)+x1]-I[y0*(w+1)+x1]-I[y1*(w+1)+x0]+I[y0*(w+1)+x0])/((y1-y0)*(x1-x0))}}
+    return out};
+  const sm=ch.map(v=>blur(v,1));
+  // 線：輝度で「上下の行より細く暗い」画素が横に長く続く行（少しの傾きは±1行で吸収）
+  const L=new Float32Array(n);for(let i=0;i<n;i++)L[i]=.299*sm[0][i]+.587*sm[1][i]+.114*sm[2][i];
+  const k=Math.max(3,Math.round(h*.012)),m0=Math.round(h*.03),TD=new Uint8Array(n);
+  for(let y=k;y<h-k;y++)for(let x=0;x<w;x++){const i=y*w+x;TD[i]=Math.min(L[i-k*w],L[i+k*w])-L[i]>5?1:0}
+  // 傾き tan で斜めに走査し、各行で「途切れずに続く長さ」を測る（細いプレートでも線を見つけるため）
+  const rowScan=tan=>{const score=new Float32Array(h),ext=new Array(h);
+    for(let y=k+1;y<h-k-1;y++){let best=0,bs=0,be=0,start=-1,gap=0;
+      for(let x=0;x<w;x++){const yy=Math.round(y+(x-w/2)*tan);let f=0;
+        if(yy>k&&yy<h-k-1){const i=yy*w+x;f=TD[i]||TD[i-w]||TD[i+w]}
+        if(f){if(start<0)start=x;gap=0;if(x-start+1>best){best=x-start+1;bs=start;be=x}}
+        else if(start>=0&&++gap>3){start=-1;gap=0}}
+      score[y]=best/w;ext[y]=[bs,be]}
+    return{score,ext}};
+  const findPeaks=score=>{const pk=[],mn=Math.max(.08,14/w);
+    for(let y=Math.max(k+1,m0);y<h-Math.max(k+1,m0);y++){if(score[y]>mn&&score[y]>=score[y-1]&&score[y]>=score[y+1]){const p=pk[pk.length-1];if(p&&y-p.y<h*.03){if(score[y]>p.s)pk[pk.length-1]={y,s:score[y]}}else pk.push({y,s:score[y]})}}
+    if(!pk.length)return pk;const top=Math.max(...pk.map(p=>p.s));
+    // 太い線は何行も同じくらい反応するので、反応した行の重心（線の太さの中心）を線の位置にする
+    pk.forEach(p=>{let sw=0,sy=0;for(let r=Math.max(0,p.y-4);r<=Math.min(h-1,p.y+4);r++){if(score[r]>=p.s*.8){sw+=score[r];sy+=r*score[r]}}if(sw)p.y=sy/sw});
+    return pk.filter(p=>p.s>=top*.5)};
+  let origin=null,front=null,tan=0,scan=null;
+  if(opt.lines){scan=rowScan(0);origin=Math.round(opt.lines.origin*a);front=Math.round(opt.lines.front*a)}
+  else{
+    // 傾きを -15°〜+15° で調べる。評価がほぼ同じ角度が並ぶ（太い線）ときは、その並びの真ん中を本当の傾きとみなす
+    const evalDeg=deg=>{const t=Math.tan(deg*Math.PI/180),sc=rowScan(t),pk=findPeaks(sc.score);
+      let v=0,o=null,f=null;
+      if(pk.length>=2&&pk[pk.length-1].y-pk[0].y>h*.2){f=pk[0].y;o=pk[pk.length-1].y;v=pk[0].s+pk[pk.length-1].s}
+      else if(pk.length===1){v=pk[0].s*.5;if(pk[0].y>h*.5)o=pk[0].y;else f=pk[0].y}
+      return{deg,v,sc,o,f,t}};
+    const plateau=list=>{const mx=Math.max(...list.map(r=>r.v));if(mx<=0)return null;
+      const tol=mx*.995,sorted=[...list].sort((p,q)=>p.deg-q.deg);
+      const seed=sorted.filter(r=>r.v>=tol).sort((p,q)=>Math.abs(p.deg)-Math.abs(q.deg))[0];
+      let i0=sorted.indexOf(seed),i1=i0;while(i0>0&&sorted[i0-1].v>=tol)i0--;while(i1<sorted.length-1&&sorted[i1+1].v>=tol)i1++;
+      return{lo:sorted[i0].deg,hi:sorted[i1].deg,mx}};
+    const coarse=[];for(let d=-25;d<=25.001;d+=.5)coarse.push(evalDeg(+d.toFixed(2)));
+    const pc=plateau(coarse);let pick=null;
+    if(pc){const fine=[];for(let d=pc.lo-.5;d<=pc.hi+.501;d+=.1)fine.push(evalDeg(+d.toFixed(2)));
+      const pf=plateau(fine)||pc,mid=(pf.lo+pf.hi)/2;
+      pick=evalDeg(+mid.toFixed(2));if(pick.v<pf.mx*.99)pick=fine.filter(r=>r.v>=pf.mx*.995).sort((p,q)=>Math.abs(p.deg-mid)-Math.abs(q.deg-mid))[0]}
+    if(!pick)pick=coarse.find(r=>r.deg===0)||coarse[0];
+    scan=pick.sc;origin=pick.o;front=pick.f;tan=pick.t;
+  }
+  const score=scan.score,ext=scan.ext;
+  // プレートの横幅：見つかった線の左右端（なければ全体）
+  let xa=0,xb=w;const refs=[origin,front].filter(v=>v!=null);
+  let pwMax=0;const oc=origin!=null&&ext[Math.round(origin)]?(ext[Math.round(origin)][0]+ext[Math.round(origin)][1])/2:null;if(refs.length){xa=w;xb=0;refs.forEach(r0=>{const r=Math.round(r0);if(ext[r])pwMax=Math.max(pwMax,ext[r][1]-ext[r][0]);for(let y=Math.max(k+1,r-2);y<=Math.min(h-k-2,r+2);y++){if(score[y]>.05&&ext[y]){xa=Math.min(xa,ext[y][0]);xb=Math.max(xb,ext[y][1])}}});xa+=w*.01;xb-=w*.01;if(xb-xa<w*.05){xa=0;xb=w}}
+  const pa=xa/a,pb=xb/a;
+  // 位置合わせ済み：ガイド枠の内側全体を探す（鉛筆線の長さで範囲を絞ると、線が短い・斜めのときに端のレーンを取りこぼすため）
+  if(opt.box){xa=opt.box.x0*a+w*.005;xb=opt.box.x1*a-w*.005}
+  if(opt.noSpots)return{origin:origin==null?null:origin/a,front:front==null?null:front/a,xa:xa/a,xb:xb/a,tan,pw:(pwMax||(xb-xa))/a,oc:oc!=null?oc/a:null};
+  const vm=opt.mask?opt.mask(w,h,a):null;
+  const lo=front!=null?front+h*.015:h*.03,hi=origin!=null?origin-h*.015:h*.97;
+  // 調べる範囲（プレートの内側）RM：背景の推定もしきい値も、この中だけで決める
+  const RM=new Float32Array(n);let nR=0;const xa0=Math.max(0,Math.floor(xa)),xb0=Math.min(w-1,Math.ceil(xb));
+  for(let y=Math.max(0,Math.floor(lo-h*.02));y<=Math.min(h-1,Math.ceil(hi+h*.02));y++)for(let x=xa0;x<=xb0;x++){const i=y*w+x;if(!vm||vm[i]){RM[i]=1;nR++}}
+  if(nR<50){for(let i=0;i<n;i++)RM[i]=1;nR=n}
+  // 背景：範囲内の色をなめらかな曲面（2次式）で近似。スポットは外れ値として2回除いて当て直す
+  //（照明ムラや周辺の暗がりのような、ゆるやかな明るさの変化を背景として扱うため）
+  const idx=[];for(let i=0;i<n;i+=2)if(RM[i])idx.push(i);
+  const fx=i=>(i%w)/w-.5,fy=i=>Math.floor(i/w)/h-.5,feat=i=>{const x=fx(i),y=fy(i);return[1,x,y,x*x,x*y,y*y]};
+  const fit=(v,use)=>{const A=Array.from({length:6},()=>new Float64Array(7));
+    for(const i of idx){if(use&&!use[i])continue;const f=feat(i);for(let r=0;r<6;r++){for(let c=0;c<6;c++)A[r][c]+=f[r]*f[c];A[r][6]+=f[r]*v[i]}}
+    for(let c=0;c<6;c++){let pv=c;for(let r=c+1;r<6;r++)if(Math.abs(A[r][c])>Math.abs(A[pv][c]))pv=r;[A[c],A[pv]]=[A[pv],A[c]];
+      const d=A[c][c]||1e-9;for(let r=0;r<6;r++){if(r===c)continue;const m=A[r][c]/d;for(let k2=c;k2<7;k2++)A[r][k2]-=m*A[c][k2]}}
+    return A.map((r,j)=>r[6]/(r[j]||1e-9))};
+  const evalP=(cf,i)=>{const f=feat(i);let s2=0;for(let j=0;j<6;j++)s2+=cf[j]*f[j];return s2};
+  let use=null,cfs=null;
+  for(let it=0;it<3;it++){
+    cfs=[0,1,2].map(c=>fit(sm[c],use));
+    const res=new Float32Array(n),rs=[];
+    for(const i of idx){let q2=0;for(let c=0;c<3;c++){const d=sm[c][i]-evalP(cfs[c],i);q2+=d*d}res[i]=Math.sqrt(q2);rs.push(res[i])}
+    rs.sort((p1,p2)=>p1-p2);const cut=Math.max(4,rs[Math.floor(rs.length*.5)]*3);
+    use=new Uint8Array(n);for(const i of idx)if(res[i]<cut)use[i]=1;
+  }
+  const bg=[0,1,2].map(c=>{const b=new Float32Array(n);for(let i=0;i<n;i++)b[i]=RM[i]?evalP(cfs[c],i):sm[c][i];return b});
+  const D=new Float32Array(n);
+  for(let i=0;i<n;i++){if(!RM[i])continue;const d0=sm[0][i]-bg[0][i],d1=sm[1][i]-bg[1][i],d2=sm[2][i]-bg[2][i];D[i]=Math.sqrt(d0*d0+d1*d1+d2*d2)}
+  // しきい値：大津の方法と「中央値＋6×MAD（ノイズの大きさ）」の小さい方。範囲内の画素だけで計算
+  const hist=new Array(256).fill(0);for(let i=0;i<n;i++)if(RM[i])hist[Math.min(255,D[i]|0)]++;
+  let sum=0;for(let i=0;i<256;i++)sum+=i*hist[i];let sB=0,wB=0,best=0,T=20;
+  for(let t=0;t<256;t++){wB+=hist[t];if(!wB)continue;const wF=nR-wB;if(!wF)break;sB+=t*hist[t];const mB=sB/wB,mF=(sum-sB)/wF,v=wB*wF*(mB-mF)**2;if(v>best){best=v;T=t}}
+  let acc=0,med=0;for(let t=0;t<256;t++){acc+=hist[t];if(acc>=nR/2){med=t;break}}
+  const dev=new Array(256).fill(0);for(let t=0;t<256;t++)dev[Math.abs(t-med)]+=hist[t];
+  let mad=1;acc=0;for(let t=0;t<256;t++){acc+=dev[t];if(acc>=nR/2){mad=Math.max(1,t);break}}
+  const T0=Math.max(8,Math.min(T,med+6*mad));
+  const lineRows=[origin,front].filter(v=>v!=null),skipRow=new Uint8Array(h);
+  for(let y=0;y<h;y++)if(lineRows.some(l=>Math.abs(y-l)<=k+1))skipRow[y]=1;
+  // プレートが明るいか（明るいプレートでは「白く光る」かたまり＝反射は除外する）
+  const Lb=new Float32Array(n);for(let i=0;i<n;i++)Lb[i]=.299*bg[0][i]+.587*bg[1][i]+.114*bg[2][i];
+  const yA=Math.max(0,Math.round(lo)),yB=Math.min(h-1,Math.round(hi)),lh=new Array(256).fill(0);let ln=0;
+  for(let y=yA;y<=yB;y+=2)for(let x=Math.max(0,xa|0);x<Math.min(w,xb);x+=2){lh[Math.min(255,Lb[y*w+x]|0)]++;ln++}
+  let lacc=0,plateL=128;for(let t=0;t<256;t++){lacc+=lh[t];if(lacc>=ln/2){plateL=t;break}}
+  const light=plateL>110;
+  /* スポット：しきい値を高い方から段階的に下げながら探す。
+     高いしきい値で見つかった「芯」を先に確定し、低いしきい値では芯を含まない新しいかたまりだけを足す。
+     → 感度を上げても、隣のスポットや尾とつながって消えることがない（感度を上げるほど数が増える） */
+  const spots=[],acc2=[],q=new Int32Array(n),lab=new Int32Array(n),minA=n*.0002,maxA=n*.04;
+  const levels=[3.8,2.6,1.8,1.3,1,.8,.6,.45].filter(f=>f>=sens-1e-6).map(f=>f*T0);
+  for(const Tl of levels){
+    lab.fill(0);let id=0;
+    for(let i=0;i<n;i++){
+      const y0i=(i/w)|0;if(lab[i]||!RM[i]||skipRow[y0i]||D[i]<=Tl)continue;
+      id++;let qh=0,qt=0,A=0,x0=w,x1=0,y0=h,y1=0,mx=0,sdl=0,sd=0;q[qt++]=i;lab[i]=id;
+      while(qh<qt){const j=q[qh++],x=j%w,y=(j-x)/w;A++;const v=D[j];if(v>mx)mx=v;sd+=v;sdl+=L[j]-Lb[j];
+        if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;
+        for(const nb of [x>0?j-1:-1,x<w-1?j+1:-1,y>0?j-w:-1,y<h-1?j+w:-1]){
+          if(nb<0||lab[nb]||!RM[nb]||skipRow[(nb/w)|0]||D[nb]<=Tl)continue;lab[nb]=id;q[qt++]=nb}}
+      // すでに確定した芯を含むかたまりは、同じスポット（または複数のスポットがつながったもの）なので足さない
+      if(acc2.some(p=>lab[p]===id))continue;
+      const bw=x1-x0+1,bh=y1-y0+1;
+      if(A<minA||A>maxA||Math.min(bw,bh)<3||bw/bh>3.5||bh/bw>3.5||x0<=1||x1>=w-2)continue;
+      if(A/(bw*bh)<.4)continue;                 // 輪っか・L字・線のかけら（鉛筆の丸、縁）を除外
+      if(mx<Tl*1.35||mx<T0*sens*1.35)continue;  // 濃さが足りない（影・ムラ）を除外
+      const mdl=sdl/A,md=sd/A;
+      if(light&&mdl>0&&mdl*1.5>md*.75)continue;  // 明るいプレート上の白い光（反射）を除外
+      // 中心：濃い芯（最大値の55%以上）だけで重み付けして、すそ野に引っ張られないようにする
+      let cx=0,cy=0,cw=0;const cut=mx*.55;
+      for(let t=0;t<qt;t++){const j=q[t],v=D[j]-cut;if(v<=0)continue;const x=j%w;cx+=x*v;cy+=((j-x)/w)*v;cw+=v}
+      if(!cw)continue;cx/=cw;cy/=cw;
+      if(cy<lo||cy>hi||cx<xa||cx>xb)continue;
+      acc2.push(Math.round(cy)*w+Math.round(cx));
+      spots.push({x:cx/a,y:cy/a,name:''});
+    }
+  }
+  return{origin:origin==null?null:origin/a,front:front==null?null:front/a,spots,xa:xa/a,xb:xb/a,pa,pb};
+}
+function runAuto(){
+  if(!work)return;
+  const keep=st.origin!=null&&st.front!=null?{origin:st.origin,front:st.front}:null;
+  let r;try{r=analyze(work,{lines:keep,mask:aligned?validMask:null,box:aligned?{x0:GL,x1:GR}:null})}catch(e){toast('自動検出に失敗しました。手動でタップしてください');return}
+  snap();st={origin:r.origin,front:r.front,spots:r.spots,lanes:null};sel=-1;
+  if(laneMode==='3'&&r.spots.length){
+    let xa=Math.max(r.xa,r.pa??r.xa),xb=Math.min(r.xb,r.pb??r.xb);if(xb-xa<work.width*.2){xa=r.xa;xb=r.xb}
+    st.lanes=computeLanes(r.spots,xa,xb,laneCfg.length);
+    st.spots=r.spots.filter(s=>{const ro=roleOf(laneOf(s.x));return ro==='ref'||ro==='sample'}); // co・使わないレーンは結果に出さない
+  }
+  renderTable();draw();
+  const miss=[];if(r.origin==null)miss.push('原点線');if(r.front==null)miss.push('溶媒先端');
+  setMode(r.origin==null?'origin':r.front==null?'front':'spot');
+  const ci=classify(),np=ci?ci.filter(v=>v.kind==='p').length:0,hasRef=laneCfg.some(c=>c.role==='ref');
+  const msg=miss.length?`${miss.join('と')}が見つかりませんでした。タップで指定してください`:ci?`${hasRef?'基準のスポットと':''}新しいスポット${np}個を検出しました。違う所はドラッグで直すか✕で消してください`:`スポットを${st.spots.length}個見つけました。違う所はドラッグで直すか✕で消してください`;
+  toast(msg);
+}
+
+/* ---------- 表示 ---------- */
+function fit(){
+  if(!work)return;
+  const W=stage.clientWidth-2,H=Math.max(420,Math.min(window.innerHeight*.78,1100));
+  scale=Math.min(W/work.width,H/work.height);
+  const dpr=window.devicePixelRatio||1,cw=Math.round(work.width*scale),ch=Math.round(work.height*scale);
+  view.style.width=cw+'px';view.style.height=ch+'px';view.width=Math.round(cw*dpr);view.height=Math.round(ch*dpr);
+  clampView();draw();
+}
+function cssSize(){return{w:parseFloat(view.style.width)||1,h:parseFloat(view.style.height)||1}}
+function resetView(){vz=1;vx=0;vy=0}
+function clampView(){const {w,h}=cssSize();vz=Math.min(8,Math.max(1,vz));vx=Math.min(0,Math.max(w-w*vz,vx));vy=Math.min(0,Math.max(h-h*vz,vy))}
+function zoomView(p,f){const nz=Math.min(8,Math.max(1,vz*f));f=nz/vz;vx=p.x-(p.x-vx)*f;vy=p.y-(p.y-vy)*f;vz=nz;clampView();req()}
+function applyZoom(p,f){if(phase==='align')M=about({x:p.x/scale,y:p.y/scale},0,f).multiply(M);else return zoomView(p,f);req()}
+/* ホイールやボタンの拡大は数フレームかけてなめらかに */
+const za={log:0,p:null,id:0};
+function animZoom(p,log){za.log+=log;za.p=p;if(!za.id)za.id=requestAnimationFrame(stepZ)}
+function stepZ(){const d=Math.abs(za.log)<.003?za.log:za.log*.3;za.log-=d;applyZoom(za.p,Math.exp(d));za.id=za.log?requestAnimationFrame(stepZ):0}
+function drawMarks(g,k,u,W){
+  g.save();g.lineCap='round';
+  const label=(t,x,y,col)=>{g.font=`700 ${11.5*u}px "Zen Kaku Gothic New",sans-serif`;const w=g.measureText(t).width+8*u;if(W&&x+w>W-2)x=Math.max(2,x-w-30*u);g.fillStyle=exporting?'rgba(255,255,255,.9)':'rgba(255,255,255,.62)';g.fillRect(x,y-8*u,w,16*u);g.fillStyle=col;g.textBaseline='middle';g.fillText(t,x+4*u,y)};
+  if(!showMarks){g.restore();return}
+  g.globalAlpha=.8;
+  if(st.origin!=null){const y=st.origin*k;g.strokeStyle=C.pencil;g.lineWidth=1.3*u;g.setLineDash([8*u,6*u]);g.beginPath();g.moveTo(0,y);g.lineTo(W,y);g.stroke();g.setLineDash([]);label('原点',6*u,y+14*u,C.pencil)}
+  if(st.front!=null){const y=st.front*k;g.strokeStyle=C.front;g.lineWidth=1.5*u;g.beginPath();g.moveTo(0,y);g.lineTo(W,y);g.stroke();label('溶媒先端',6*u,y-14*u,C.front)}
+  const {num}=order(),ci=classify();
+  if(ci&&st.lanes&&st.origin!=null&&st.front!=null){
+    const y0=st.front*k,y1=st.origin*k;g.strokeStyle='rgba(255,255,255,.45)';g.lineWidth=1*u;g.setLineDash([5*u,5*u]);
+    normLanes(st.lanes).b.forEach(b=>{g.beginPath();g.moveTo(b*k,y0);g.lineTo(b*k,y1);g.stroke()});g.setLineDash([]);
+    laneCenters().forEach((x,j)=>{g.font=`700 ${12*u}px "Zen Kaku Gothic New",sans-serif`;const t=laneName(j+1),tw=g.measureText(t).width;label(t,x*k-tw/2-5*u,y1-14*u,'#555')});
+  }
+  st.spots.forEach((s,i)=>{
+    const x=s.x*k,y=s.y*k,on=i===sel,kd=ci?ci[i].kind:'';
+    const col=kd==='sm'?C.pencil:kd==='smr'||kd==='co'?'#888':C.uv;
+    g.strokeStyle=col;g.lineWidth=(on?2.6:1.4)*u;g.globalAlpha=on?.95:.7;
+    if(kd==='smr')g.setLineDash([3*u,3*u]);
+    g.beginPath();g.arc(x,y,10*u,0,7);g.stroke();g.setLineDash([]);
+    g.fillStyle=col;g.beginPath();g.arc(x,y,1.3*u,0,7);g.fill();g.globalAlpha=.9;
+    label(`${s.name||(ci?ci[i].auto:num[i])}  ${fmt(rf(s.y))}`,x+15*u,y,col);
+  });
+  g.restore();
+}
+function draw(){
+  if(!work)return;const {w:cw,h:ch}=cssSize(),dpr=view.width/cw;
+  vctx.setTransform(1,0,0,1,0,0);vctx.clearRect(0,0,view.width,view.height);
+  vctx.setTransform(dpr,0,0,dpr,0,0);
+  if(phase==='align'){ // 動かしている間は元画像を直接1回だけ描く（軽い）
+    $('spotDel').hidden=true;
+    vctx.fillStyle=rawMean;vctx.fillRect(0,0,cw,ch);
+    vctx.save();vctx.scale(scale,scale);vctx.transform(M.a,M.b,M.c,M.d,M.e,M.f);vctx.drawImage(raw,0,0);vctx.restore();
+    drawGuides(vctx,scale,cw);$('zPct').textContent='位置合わせ';syncTilt();syncZoom();return;
+  }
+  $('zPct').textContent=Math.round(vz*100)+'%';syncZoom();
+  vctx.fillStyle='#000';vctx.fillRect(0,0,cw,ch);
+  vctx.translate(vx,vy);
+  if(aligned&&raw&&work!==raw){ // 位置合わせ済み：元の写真から直接描く（拡大してもぼやけない）
+    vctx.save();vctx.scale(scale*vz,scale*vz);vctx.beginPath();vctx.rect(0,0,FW,FH);vctx.clip();
+    vctx.fillStyle=rawMean;vctx.fillRect(0,0,FW,FH);vctx.imageSmoothingQuality='high';
+    vctx.transform(M.a,M.b,M.c,M.d,M.e,M.f);vctx.drawImage(raw,0,0);vctx.restore();
+  }else vctx.drawImage(work,0,0,cw*vz,ch*vz);
+  const k=scale*vz;if(aligned)drawGuides(vctx,k,cw*vz,true);drawMarks(vctx,k,1,cw*vz);
+  placeDel();
+}
+/* 選んだスポットの横に「削除」ボタンを出す */
+function placeDel(){
+  const b=$('spotDel'),s2=st.spots[sel];
+  if(phase!=='measure'||!s2||drag||pinching||!showMarks){b.hidden=true;return}
+  const k=scale*vz,x=view.offsetLeft+vx+s2.x*k,y=view.offsetTop+vy+s2.y*k,{w:cw2,h:ch2}=cssSize();
+  if(vx+s2.x*k<0||vx+s2.x*k>cw2||vy+s2.y*k<0||vy+s2.y*k>ch2){b.hidden=true;return}
+  b.hidden=false;const bw=b.offsetWidth||80;
+  let L=x-bw/2,T=y-52;if(T<view.offsetTop+4)T=y+18;L=Math.max(view.offsetLeft+4,Math.min(view.offsetLeft+cw2-bw-4,L));
+  b.style.left=L+'px';b.style.top=T+'px';
+}
+function delSel(){if(sel<0||!st.spots[sel])return;snap();st.spots.splice(sel,1);sel=-1;renderTable();req();setMode(mode);toast('スポットを消しました（元に戻すで戻せます）')}
+function drawGuides(g,k,W,measure){
+  g.save();const H=FH*k,x0=GL*k,x1=GR*k,yf=GF*k,yo=GO*k;
+  // 枠の外を暗くする（検出しない範囲）
+  g.fillStyle=measure?'rgba(0,0,0,.28)':'rgba(0,0,0,.42)';
+  g.fillRect(0,0,W,yf);g.fillRect(0,yo,W,H-yo);g.fillRect(0,yf,x0,yo-yf);g.fillRect(x1,yf,W-x1,yo-yf);
+  if(measure){g.restore();return}
+  g.strokeStyle='rgba(255,255,255,.75)';g.lineWidth=1.5;g.setLineDash([4,4]);g.strokeRect(x0,yf,x1-x0,yo-yf);g.setLineDash([]);
+  const line=(y,col,dash,txt,dy)=>{
+    g.strokeStyle='rgba(255,255,255,.45)';g.lineWidth=3.5;g.setLineDash([]);g.beginPath();g.moveTo(0,y);g.lineTo(W,y);g.stroke();
+    g.strokeStyle=col;g.lineWidth=1.5;g.setLineDash(dash);g.beginPath();g.moveTo(0,y);g.lineTo(W,y);g.stroke();g.setLineDash([]);
+    g.font='700 14px "Zen Kaku Gothic New",sans-serif';const tw=g.measureText(txt).width+14;
+    g.fillStyle=col;g.fillRect(8,y+dy-11,tw,22);g.fillStyle='#fff';g.textBaseline='middle';g.fillText(txt,15,y+dy)};
+  if(laneMode==='3'){
+    g.strokeStyle='rgba(255,255,255,.35)';g.lineWidth=1;g.setLineDash([3,5]);
+    const NL=laneCfg.length;for(let j=1;j<NL;j++){const x=x0+(x1-x0)*j/NL;g.beginPath();g.moveTo(x,yf);g.lineTo(x,yo);g.stroke()}g.setLineDash([]);
+    g.font='700 13px "Zen Kaku Gothic New",sans-serif';g.textBaseline='middle';
+    laneCfg.forEach((c,j)=>{const t=laneName(j+1),x=x0+(x1-x0)*(j+.5)/NL,tw=g.measureText(t).width;g.fillStyle='rgba(0,0,0,.45)';g.fillRect(x-tw/2-6,yo-30,tw+12,20);g.fillStyle='#fff';g.fillText(t,x-tw/2,yo-20)});
+  }
+  line(yf,C.front,[],'溶媒先端をこの線に',-20);
+  line(yo,C.pencil,[9,6],'原点線をこの線に',20);
+  g.font='700 13px "Zen Kaku Gothic New",sans-serif';g.fillStyle='rgba(255,255,255,.9)';g.textBaseline='middle';
+  const t='この枠の内側だけ検出します',tw=g.measureText(t).width;g.fillText(t,Math.max(8,(W-tw)/2),yf+18);
+  g.restore();
+}
+function showLoupe(p,ev){
+  const Z=3,R=64,half=R/(scale*vz*Z),sx=p.x-half,sy=p.y-half;
+  lctx.fillStyle='#000';lctx.fillRect(0,0,128,128);
+  {const z=R/half;lctx.save();lctx.setTransform(z,0,0,z,-sx*z,-sy*z);
+   if(aligned&&raw&&work!==raw){lctx.fillStyle=rawMean;lctx.fillRect(0,0,FW,FH);lctx.transform(M.a,M.b,M.c,M.d,M.e,M.f);lctx.drawImage(raw,0,0)}
+   else lctx.drawImage(work,0,0);lctx.restore()}
+  lctx.save();lctx.translate(-sx*(R/half),-sy*(R/half));drawMarks(lctx,R/half,.8,(work.width)*(R/half));lctx.restore();
+  lctx.strokeStyle='rgba(255,255,255,.9)';lctx.lineWidth=1;lctx.beginPath();lctx.moveTo(64,52);lctx.lineTo(64,76);lctx.moveTo(52,64);lctx.lineTo(76,64);lctx.stroke();
+  const sr=stage.getBoundingClientRect();let lx=ev.clientX-sr.left-64,ly=ev.clientY-sr.top-160;
+  if(ly<4)ly=ev.clientY-sr.top+40;lx=Math.max(4,Math.min(sr.width-132,lx));
+  loupe.style.left=lx+'px';loupe.style.top=ly+'px';loupe.style.display='block';
+}
+
+/* ---------- 操作 ---------- */
+function css(ev){const r=view.getBoundingClientRect();return{x:ev.clientX-r.left,y:ev.clientY-r.top}}
+function pos(ev){const c=css(ev),k=scale*vz;return{x:Math.max(0,Math.min(work.width,(c.x-vx)/k)),y:Math.max(0,Math.min(work.height,(c.y-vy)/k))}}
+function hit(p){
+  const t=18/(scale*vz);
+  for(let i=st.spots.length-1;i>=0;i--){const s=st.spots[i];if(Math.hypot(s.x-p.x,s.y-p.y)<t)return{k:'spot',i}}
+  if(st.front!=null&&Math.abs(st.front-p.y)<t*.8)return{k:'front'};
+  if(st.origin!=null&&Math.abs(st.origin-p.y)<t*.8)return{k:'origin'};
+  return null;
+}
+function apply(d,p){if(d.k==='spot'){st.spots[d.i].x=p.x;st.spots[d.i].y=p.y}else st[d.k]=p.y}
+function fpos(ev){const r=view.getBoundingClientRect();return{x:(ev.clientX-r.left)/scale,y:(ev.clientY-r.top)/scale}}
+function pairInfo(){const [p,q]=[...ptrs.values()];return{m:{x:(p.x+q.x)/2,y:(p.y+q.y)/2},d:Math.hypot(q.x-p.x,q.y-p.y),t:Math.atan2(q.y-p.y,q.x-p.x)}}
+view.addEventListener('pointerdown',ev=>{
+  if(!work)return;
+  if(phase==='align'){ev.preventDefault();view.setPointerCapture(ev.pointerId);ptrs.set(ev.pointerId,fpos(ev));view.style.cursor='grabbing';return}
+  ev.preventDefault();view.setPointerCapture(ev.pointerId);ptrs.set(ev.pointerId,css(ev));
+  if(ptrs.size>=2)pending=null;
+  if(ptrs.size>=2){ // 2本目の指が来たら、打ちかけの印を取り消して拡大モードへ
+    if(drag){st=JSON.parse(hist.pop());drag=null;sel=-1;loupe.style.display='none';renderTable()}
+    pinching=true;req();return}
+  if(pinching)return;
+  if(ev.shiftKey||ev.button===1){pinching=true;view.style.cursor='move';return} // Shift/中ボタンでドラッグ＝移動
+  const p=pos(ev);
+  if(vz>1.01&&!hit(p)){pending={c:css(ev),p,moved:false};return} // 拡大中：空いた所のドラッグ＝移動、タップ＝印
+  snap();
+  let d=hit(p);const existing=!!d,again=!!(d&&d.k==='spot'&&d.i===sel);
+  if(!d){
+    if(mode==='spot'){st.spots.push({x:p.x,y:p.y,name:''});d={k:'spot',i:st.spots.length-1}}
+    else{st[mode]=p.y;d={k:mode}}
+  }
+  sel=d.k==='spot'?d.i:-1;d.existing=existing;d.again=again;d.c0=css(ev);d.moved=false;drag=d;draw();showLoupe(p,ev);
+});
+view.addEventListener('pointermove',ev=>{
+  if(phase==='align'){
+    if(!ptrs.has(ev.pointerId))return;
+    if(ptrs.size===1){const o=ptrs.get(ev.pointerId),p=fpos(ev);ptrs.set(ev.pointerId,p);nudge(new DOMMatrix().translate(p.x-o.x,p.y-o.y));return}
+    const a=pairInfo();ptrs.set(ev.pointerId,fpos(ev));const b=pairInfo();if(a.d<1)return;
+    nudge(new DOMMatrix().translate(b.m.x,b.m.y).rotate((b.t-a.t)*180/Math.PI).scale(b.d/a.d).translate(-a.m.x,-a.m.y));return}
+  if(ptrs.has(ev.pointerId)&&pinching){
+    if(ptrs.size>=2){const a=pairInfo();ptrs.set(ev.pointerId,css(ev));const b=pairInfo();if(a.d>=1)zoomView(a.m,b.d/a.d);vx+=b.m.x-a.m.x;vy+=b.m.y-a.m.y;clampView();req()}
+    else{const o=ptrs.get(ev.pointerId),c=css(ev);ptrs.set(ev.pointerId,c);vx+=c.x-o.x;vy+=c.y-o.y;clampView();req()}
+    return}
+  if(pending&&ptrs.has(ev.pointerId)){const c=css(ev),o=ptrs.get(ev.pointerId);
+    if(!pending.moved&&Math.hypot(c.x-pending.c.x,c.y-pending.c.y)>8){pending.moved=true;view.style.cursor='move'}
+    if(pending.moved){vx+=c.x-o.x;vy+=c.y-o.y;clampView();req()}ptrs.set(ev.pointerId,c);return}
+  if(!drag)return;const c=css(ev);if(!drag.moved&&drag.c0&&Math.hypot(c.x-drag.c0.x,c.y-drag.c0.y)>4)drag.moved=true;
+  if(drag.existing&&!drag.moved)return; // 印をタップしただけなら動かさない（指のぶれで位置がずれないように）
+  const p=pos(ev);apply(drag,p);req();showLoupe(p,ev)});
+function end(){
+  if(!drag)return;const k=drag.k,dd=drag;drag=null;loupe.style.display='none';
+  if(dd.existing&&!dd.moved){hist.pop();if(dd.again)sel=-1;req();return} // 選んである印をもう一度タップ＝選択解除（削除ボタンを隠す）
+  if(k==='origin'&&mode==='origin')setMode(st.front==null?'front':'spot');
+  else if(k==='front'&&mode==='front')setMode('spot');
+  else setMode(mode);
+  renderTable();draw();
+}
+function upP(ev){
+  if(pending&&phase==='measure'){ptrs.delete(ev.pointerId);const pd=pending;pending=null;view.style.cursor='crosshair';
+    if(!pd.moved&&ev.type==='pointerup'){snap();const p=pos(ev);
+      if(mode==='spot'){st.spots.push({x:p.x,y:p.y,name:''});sel=st.spots.length-1}else st[mode]=p.y;
+      drag={k:mode==='spot'?'spot':mode};end()}
+    return}
+  ptrs.delete(ev.pointerId);if(phase==='align'){if(!ptrs.size)view.style.cursor='grab';return}if(!ptrs.size&&pinching){pinching=false;view.style.cursor='crosshair';return}end()}
+view.addEventListener('pointerup',upP);view.addEventListener('pointercancel',upP);
+view.addEventListener('wheel',ev=>{
+  if(!work)return;ev.preventDefault();
+  const u=ev.deltaMode===1?16:ev.deltaMode===2?400:1,dy=ev.deltaY*u,dx=ev.deltaX*u;
+  if(phase==='align'&&ev.shiftKey){nudge(about(fpos(ev),(dy||dx)*.05,1));return}
+  animZoom(css(ev),-dy*(ev.ctrlKey?.01:.0012)); // ctrl付き＝トラックパッドのピンチ
+},{passive:false});
+const gc=()=>({x:ctr().x*scale,y:ctr().y*scale}),vc=()=>{const {w,h}=cssSize();return{x:w/2,y:h/2}};
+$('mFit').addEventListener('click',()=>{resetView();req()});
+const zc=()=>phase==='align'?gc():vc();
+$('zfIn').addEventListener('click',()=>animZoom(zc(),phase==='align'?.12:.35));
+$('zfOut').addEventListener('click',()=>animZoom(zc(),phase==='align'?-.12:-.35));
+$('zfMk').addEventListener('click',e=>{showMarks=!showMarks;e.currentTarget.setAttribute('aria-pressed',showMarks);req()});
+$('zfFit').addEventListener('click',()=>{if(phase==='align'){M=guess();req()}else{resetView();req()}});
+window.addEventListener('keydown',e=>{if(!work||/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;
+  if(e.key==='+'||e.key===';'||e.key==='='){animZoom(zc(),.3);e.preventDefault()}
+  else if(e.key==='-'){animZoom(zc(),-.3);e.preventDefault()}
+  else if(e.key==='0'&&phase==='measure'){resetView();req()}});
+$('reguess').addEventListener('click',()=>{M=guess();req();toast(guess.ok?'線を見つけて合わせました':'線が見つかりませんでした。手で合わせてください')});
+$('confirm').addEventListener('click',confirmAlign);
+/* 傾きスライダー：今の回転角を表示し、動かすと枠の中心まわりに回す（90°単位の向きは保つ） */
+/* 大きさスライダー（対数目盛り）：位置合わせでは始めたときの大きさに対する倍率、測定では表示の拡大率 */
+let alignBase=1;
+const curScale=()=>Math.sqrt(Math.abs(M.a*M.d-M.b*M.c))||1;
+function syncZoom(){
+  if(phase==='align'){if(document.activeElement!==$('zoomA')){const r=curScale()/alignBase;$('zoomA').value=Math.round(Math.log2(r)*100);}$('zoomAV').textContent=Math.round(curScale()/alignBase*100)+'%'}
+  else{if(document.activeElement!==$('zoomM'))$('zoomM').value=Math.round(Math.log2(vz)*100);$('zoomMV').textContent=Math.round(vz*100)+'%'}
+}
+$('zoomA').addEventListener('input',()=>{const target=alignBase*Math.pow(2,+$('zoomA').value/100);nudge(about(ctr(),0,target/curScale()));$('zoomAV').textContent=Math.round(target/alignBase*100)+'%'});
+$('zoomM').addEventListener('input',()=>{const target=Math.pow(2,+$('zoomM').value/100);zoomView(vc(),target/vz);$('zoomMV').textContent=Math.round(vz*100)+'%'});
+function curDeg(){return Math.atan2(M.b,M.a)*180/Math.PI}
+function syncTilt(){if(document.activeElement===$('tiltR'))return;const c=curDeg(),q=Math.round(c/90)*90;let v=c-q;$('tiltR').value=v.toFixed(1);$('tiltV').textContent=(Math.abs(v)<.05?0:v).toFixed(1)+'°'}
+$('tiltR').addEventListener('input',()=>{const c=curDeg(),q=Math.round(c/90)*90,v=+$('tiltR').value;nudge(about(ctr(),q+v-c,1));$('tiltV').textContent=v.toFixed(1)+'°'});
+$('tiltFix').addEventListener('click',()=>{
+  // 元の写真で傾きを測る（枠の中で回した写真の縁を、板の縁と取り違えないため）。90°単位の回転は今の向きを保つ
+  const cur=Math.atan2(M.b,M.a)*180/Math.PI,q=Math.round(cur/90),c=document.createElement('canvas'),odd=Math.abs(q)%2===1;
+  c.width=odd?raw.height:raw.width;c.height=odd?raw.width:raw.height;const g=c.getContext('2d');
+  g.translate(c.width/2,c.height/2);g.rotate(q*Math.PI/2);g.drawImage(raw,-raw.width/2,-raw.height/2);
+  const e=estimateTilt(c);
+  if(!e.ok){toast('傾きの手がかり（線や板の縁）が見つかりませんでした');return}
+  let delta=(q*90-e.deg)-cur;delta=((delta+540)%360)-180;
+  if(Math.abs(delta)<.1){toast('ほぼ傾いていません');return}
+  nudge(about(ctr(),delta,1));toast(`${e.src}をもとに傾きを${Math.abs(delta).toFixed(1)}°補正しました`);
+});
+$('realign').addEventListener('click',()=>{if(raw)startAlign()});
+
+const hints={origin:'原点線（サンプルを打った線）をタップ。「自動検出」も使えます。指を離すまでドラッグで微調整でき、拡大鏡で位置を確認できます。',front:'溶媒先端の線をタップしてください。',spot:'スポットの中心をタップ。印はドラッグで動かせます。印をタップすると「削除」ボタンが出て、もう一度タップすると消えます。拡大は右上の＋／－、2本指、マウスホイール。拡大中は空いた所をドラッグすると移動します。'};
+function setMode(m){
+  mode=m;
+  document.querySelectorAll('.step').forEach(b=>{b.classList.toggle('on',b.dataset.mode===m);const v=b.dataset.mode;b.classList.toggle('done',v==='spot'?st.spots.length>0:st[v]!=null)});
+  $('hint').textContent=work?hints[m]:'まず写真を読み込んでください。';
+}
+document.querySelectorAll('.step').forEach(b=>b.addEventListener('click',()=>setMode(b.dataset.mode)));
+
+function laneStatus(ci){ // 反応レーンごとに「基準のスポットが残っているか」
+  const out=[],refs=[];laneCfg.forEach((c,j)=>{if(c.role==='ref')refs.push(j+1)});if(!refs.length)return out;
+  laneCfg.forEach((c,j)=>{if(c.role!=='sample')return;
+    refs.forEach((rj,k)=>{const left=ci.some(v=>v.lane===j+1&&v.kind==='smr'&&v.refLane===rj);
+      out.push({label:`${c.name}レーンの${laneCfg[rj-1].name}`,left,first:k===0})})});return out;
+}
+function renderSummary(){
+  const box=$('summary');box.replaceChildren();const ci=classify();if(!ci)return;
+  const d=document.createElement('div');d.className='sum';
+  const row=(k,v,cls)=>{const r=document.createElement('div'),a=document.createElement('span'),b=document.createElement(cls?'span':'b');a.className='k';a.textContent=k;b.textContent=v;if(cls)b.className='st '+cls;r.append(a,b);d.append(r)};
+  const multiS=laneCfg.filter(c=>c.role==='sample').length>1;
+  laneCfg.forEach((c,j)=>{
+    const ids=ci.map((v,i)=>({v,i})).filter(o=>o.v.lane===j+1);
+    if(c.role==='ref'){if(!ids.length)row(`${c.name}（${j+1}レーン）`,'未検出');ids.forEach(o=>row(`${c.name} ${st.spots[o.i].name||o.v.auto}`,fmt(o.v.rf)))}
+    if(c.role==='sample'){const p=ids.filter(o=>o.v.kind==='p');
+      if(!p.length)row(`新しいスポット（${j+1} ${c.name}）`,'なし');
+      p.forEach(o=>row(`${multiS?c.name+'：':''}新しいスポット ${st.spots[o.i].name||o.v.auto}`,fmt(o.v.rf)))}
+  });
+  laneStatus(ci).forEach(o=>row(o.label,o.first?(o.left?'残っている':'見られない'):(o.left?'一致あり':'なし'),o.first?(o.left?'left':'gone'):''));
+  box.append(d);
+}
+function renderTable(){
+  const w=$('warn'),o=st.origin,f=st.front;
+  w.hidden=!(o!=null&&f!=null&&o<=f);w.textContent='溶媒先端が原点線より下にあります。線の位置を確認してください。';
+  $('copy').disabled=$('save').disabled=!st.spots.length;if(typeof updStoreBtns==='function')updStoreBtns();
+  renderSummary();
+  if(!st.spots.length){$('result').innerHTML='<p class="none">スポットをタップすると、ここにRf値が並びます。</p>';return}
+  const {out,num}=order(),ci=classify();
+  const tb=document.createElement('table');
+  tb.innerHTML=`<thead><tr><th style="width:${ci?'64px':'40px'}">${ci?'レーン':'#'}</th><th>名前</th><th style="text-align:right">Rf</th><th></th></tr></thead><tbody></tbody>`;
+  out.forEach(i=>{
+    const s=st.spots[i],n=num[i],tr=document.createElement('tr');
+    if(ci&&(ci[i].kind==='smr'||ci[i].kind==='co'))tr.className='muted';
+    tr.innerHTML=`<td class="lane"></td><td><input aria-label="スポット${n}の名前"></td><td class="rf">${fmt(rf(s.y))}</td><td><button class="del" type="button" aria-label="スポット${n}を削除">✕</button></td>`;
+    tr.querySelector('.lane').textContent=ci?laneName(ci[i].lane):n;
+    const inp=tr.querySelector('input');inp.value=s.name;inp.placeholder=ci?ci[i].auto:String(n);
+    inp.addEventListener('focus',()=>{sel=i;draw()});
+    inp.addEventListener('input',()=>{s.name=inp.value;draw();renderSummary()});
+    tr.querySelector('.del').addEventListener('click',()=>{snap();st.spots.splice(i,1);sel=-1;renderTable();draw();setMode(mode)});
+    tb.tBodies[0].appendChild(tr);
+  });
+  $('result').replaceChildren(tb);
+}
+
+$('spotDel').addEventListener('pointerdown',e=>e.stopPropagation());
+$('spotDel').addEventListener('click',delSel);
+window.addEventListener('keydown',e=>{if((e.key==='Delete'||e.key==='Backspace')&&sel>=0&&phase==='measure'&&!/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)){e.preventDefault();delSel()}});
+$('undo').addEventListener('click',()=>{if(!hist.length){toast('これ以上戻せません');return}st=JSON.parse(hist.pop());sel=-1;renderTable();draw();setMode(mode)});
+$('clear').addEventListener('click',()=>{if(!st.spots.length&&st.origin==null&&st.front==null)return;snap();st={origin:null,front:null,spots:[],lanes:null};sel=-1;renderTable();draw();setMode('origin');toast('印を消しました（元に戻すで復元できます）')});
+function rotate(dir){
+  if(!work)return;
+  imgDirty=true;
+  if(aligned){nudge(about(ctr(),dir*90,1));startAlign();return}const c=document.createElement('canvas');c.width=work.height;c.height=work.width;const g=c.getContext('2d');
+  g.translate(c.width/2,c.height/2);g.rotate(dir*Math.PI/2);g.drawImage(work,-work.width/2,-work.height/2);
+  const had=st.spots.length||st.origin!=null||st.front!=null;
+  work=c;st={origin:null,front:null,spots:[]};hist.length=0;sel=-1;fit();renderTable();setMode('origin');
+  if(had)toast('回転したので印をリセットしました');
+}
+
+
+/* ---------- レーン設定の画面 ---------- */
+function saveLanes(){try{localStorage.setItem('tlc-lanes',JSON.stringify(laneCfg))}catch(e){}}
+function renderLaneUI(){
+  $('laneSum').textContent=laneCfg.map((c,j)=>`${j+1} ${c.name||'—'}`).join('／');
+  const box=$('laneRows');box.replaceChildren();
+  laneCfg.forEach((c,j)=>{
+    const r=document.createElement('div');r.className='lrow';
+    const n=document.createElement('span');n.className='n';n.textContent=j+1;
+    const nm=document.createElement('input');nm.value=c.name;nm.placeholder='レーン名';nm.setAttribute('aria-label',`${j+1}レーンの名前`);
+    const ro=document.createElement('select');ro.setAttribute('aria-label',`${j+1}レーンの役割`);
+    Object.entries(ROLES).forEach(([k,v])=>{const o=document.createElement('option');o.value=k;o.textContent=v;ro.append(o)});ro.value=c.role;
+    const del=document.createElement('button');del.type='button';del.textContent='✕';del.setAttribute('aria-label',`${j+1}レーンを削除`);del.disabled=laneCfg.length<=1;
+    r.append(n,nm,ro,del);
+    if(c.role==='ref'){const cw=document.createElement('label');cw.className='code';const ci2=document.createElement('input');ci2.value=c.code||'';ci2.placeholder='スポットの略号（例: SM, 標品A）';ci2.setAttribute('aria-label',`${j+1}レーンのスポット略号`);
+      ci2.addEventListener('input',()=>{c.code=ci2.value;saveLanes();lanesSoft()});cw.append(ci2);r.append(document.createElement('span'),cw)}
+    nm.addEventListener('input',()=>{c.name=nm.value;saveLanes();$('laneSum').textContent=laneCfg.map((c2,k)=>`${k+1} ${c2.name||'—'}`).join('／');lanesSoft()});
+    ro.addEventListener('change',()=>{c.role=ro.value;if(c.role==='ref'&&!c.code)c.code=c.name==='基質'?'SM':'';saveLanes();renderLaneUI();lanesHard()});
+    del.addEventListener('click',()=>{laneCfg.splice(j,1);saveLanes();renderLaneUI();lanesHard()});
+    box.append(r);
+  });
+  $('laneAdd').disabled=laneCfg.length>=6;
+}
+function lanesSoft(){renderTable();req()} // 名前だけの変更：表示を更新
+function lanesHard(){ // 数や役割の変更：測定中なら検出し直す（元に戻すで戻せる）
+  st.lanes=null;
+  if(work&&phase==='measure'&&laneMode==='3'&&st.origin!=null&&st.front!=null){runAuto();toast('レーン設定を反映して検出し直しました（元に戻すで戻せます）')}
+  else{renderTable();req()}
+}
+$('laneAdd').addEventListener('click',()=>{if(laneCfg.length>=6)return;laneCfg.push({name:'サンプル'+(laneCfg.filter(c=>c.role==='sample').length+1),role:'sample',code:''});saveLanes();renderLaneUI();lanesHard()});
+$('laneReset').addEventListener('click',()=>{laneCfg=JSON.parse(JSON.stringify(LANE_DEF));saveLanes();renderLaneUI();lanesHard()});
+renderLaneUI();
+
+/* ---------- 展開条件 ---------- */
+const SOLV=['Hex/EtOAc = 4/1','Hex/EtOAc = 3/1','Hex/EtOAc = 2/1','Hex/EtOAc = 1/1','CHCl3/MeOH = 10/1','CH2Cl2/MeOH = 20/1','Toluene/EtOAc = 5/1'];
+const STAIN=['UV 254 nm','UV 365 nm','アニスアルデヒド','KMnO4','リンモリブデン酸','CAM','ヨウ素','ニンヒドリン'];
+const load=k=>{try{return JSON.parse(localStorage.getItem(k)||'[]')}catch(e){return[]}};
+const keepRecent=(k,v)=>{v=v.trim();if(!v)return;const a=[v,...load(k).filter(x=>x!==v)].slice(0,8);try{localStorage.setItem(k,JSON.stringify(a))}catch(e){}};
+function chips(box,list,input,key,base){
+  const items=[...new Set([...load(key),...base])].slice(0,8);
+  box.replaceChildren(...items.map(v=>{const b=document.createElement('button');b.type='button';b.textContent=v;b.classList.toggle('on',input.value.trim()===v);
+    b.addEventListener('click',()=>{input.value=v;keepRecent(key,v);chips(box,list,input,key,base)});return b}));
+  list.replaceChildren(...items.map(v=>{const o=document.createElement('option');o.value=v;return o}));
+}
+const drawChips=()=>{chips($('solvChips'),$('solvList'),$('solvent'),'tlc-solv',SOLV);chips($('stainChips'),$('stainList'),$('stain'),'tlc-stain',STAIN)};
+drawChips();
+$('solvent').addEventListener('change',()=>{keepRecent('tlc-solv',$('solvent').value);drawChips()});
+$('stain').addEventListener('change',()=>{keepRecent('tlc-stain',$('stain').value);drawChips()});
+$('solvent').addEventListener('input',drawChips);$('stain').addEventListener('input',drawChips);
+function condLines(){const o=[];const sv=$('solvent').value.trim(),stn=$('stain').value.trim(),mm=$('memo').value.trim();
+  if(sv)o.push(`展開溶媒: ${sv}`);if(stn)o.push(`発色: ${stn}`);if(mm)o.push(`メモ: ${mm.replace(/\s*\n\s*/g,' / ')}`);return o}
+
+/* ---------- 書き出し ---------- */
+/* 保存するファイル名：記録名があれば使う（ファイル名に使えない記号は _ に） */
+function fileBase(){const t=$('title').value.trim().replace(/[^\p{L}\p{N} ._-]+/gu,'_').replace(/[ _]*_[ _]*/g,'_').replace(/^[ ._]+|[ ._]+$/g,'').slice(0,60);return t?`${t}_${today()}`:`TLC_${today()}`}
+function today(){const d=new Date(),z=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${z(d.getMonth()+1)}-${z(d.getDate())}`}
+function tableText(){
+  const {out,num}=order();
+  const head=[`TLC ${today()}`,...condLines()];
+  const ci=classify();
+  if(ci){
+    const body=out.filter(i=>ci[i].kind!=='co').map(i=>`${laneName(ci[i].lane)}\t${st.spots[i].name||ci[i].auto}\t${fmt(ci[i].rf)}`);
+    return head.join('\n')+'\nレーン\t名前\tRf\n'+body.join('\n')+laneStatus(ci).map(o=>`\n${o.label}: ${o.first?(o.left?'残っている':'見られない'):(o.left?'一致あり':'なし')}`).join('');
+  }
+  return head.join('\n')+'\n名前\tRf\n'+out.map(i=>`${st.spots[i].name||num[i]}\t${fmt(rf(st.spots[i].y))}`).join('\n');
+}
+$('copy').addEventListener('click',async()=>{
+  try{await navigator.clipboard.writeText(tableText());toast('コピーしました。Excelやノートに貼り付けできます')}
+  catch(e){toast('コピーできませんでした')}
+});
+/* 保存用の高解像度画像：位置合わせした写真は、元の写真の細かさで枠を描き直す（測定用の作業画像は小さいため） */
+function hiRes(){
+  if(!(aligned&&raw&&work&&work!==raw))return{c:work,k:1};
+  const det=Math.abs(M.a*M.d-M.b*M.c);
+  let Q=Math.min(4,Math.max(1,1/Math.sqrt(det||1)));Q=Math.min(Q,Math.sqrt(12e6/(FW*FH))); // iPhoneのキャンバス上限に収める
+  const c=document.createElement('canvas');c.width=Math.round(FW*Q);c.height=Math.round(FH*Q);
+  const g=c.getContext('2d');g.fillStyle=rawMean;g.fillRect(0,0,c.width,c.height);g.imageSmoothingQuality='high';
+  g.setTransform(M.a*Q,M.b*Q,M.c*Q,M.d*Q,M.e*Q,M.f*Q);g.drawImage(raw,0,0);g.setTransform(1,0,0,1,0,0);
+  return{c,k:c.width/FW};
+}
+$('save').addEventListener('click',()=>{
+  const {c:img,k:hk}=hiRes(),IW=img.width,IH=img.height;
+  // 保存画像の文字の大きさ：画像の幅に比例（幅1300pxなら印のラベル約36px、下の帯の文字約38px）
+  const u=Math.max(1.6,IW/420),uf=Math.max(1.4,IW/520),pad=Math.round(16*uf),lines=[];
+  const ttl=$('title').value.trim();lines.push(`${ttl?ttl+'  ':''}TLC  ${today()}`);
+  // 下の帯：記録名・日付と展開条件だけ（Rf値は画像のラベルにある）
+  // 長い行は画像の幅で折り返す
+  const mg=document.createElement('canvas').getContext('2d');mg.font=`700 ${15*uf}px "Zen Kaku Gothic New",sans-serif`;
+  const wrapSrc=lines.splice(1);[...wrapSrc,...condLines()].forEach(t=>{let cur='';for(const ch of t){if(mg.measureText(cur+ch).width>IW-pad*2){lines.push(cur);cur='  '+ch}else cur+=ch}if(cur)lines.push(cur)});
+  const fh=Math.round((lines.length*22+16)*uf);
+  const c=document.createElement('canvas');c.width=IW;c.height=IH+fh;const g=c.getContext('2d');
+  g.drawImage(img,0,0);const keep=sel;sel=-1;exporting=true;try{drawMarks(g,hk,u,IW)}finally{exporting=false}sel=keep;
+  g.fillStyle='#fff';g.fillRect(0,IH,c.width,fh);g.fillStyle='#1d1d1f';g.font=`700 ${15*uf}px "Zen Kaku Gothic New",sans-serif`;g.textBaseline='top';
+  lines.forEach((t,i)=>g.fillText(t,pad,IH+8*uf+i*22*uf));
+  c.toBlob(async b=>{
+    if(!b){toast('画像を作れませんでした');return}
+    try{if(await saveFile(b,`${fileBase()}.png`))toast('画像を保存しました')}catch(e){toast('保存できませんでした')}
+  },'image/png');
+});
+
+/* ---------- 保存（この端末のブラウザ内：IndexedDB） ---------- */
+let recs=[],curId=null,curImg=null,imgDirty=true,saving=false,idbh=null;
+function idb(){if(idbh)return idbh;idbh=new Promise((ok,ng)=>{const q=indexedDB.open('tlc-rf',1);
+  q.onupgradeneeded=()=>{const d=q.result;if(!d.objectStoreNames.contains('recs'))d.createObjectStore('recs',{keyPath:'id'});if(!d.objectStoreNames.contains('imgs'))d.createObjectStore('imgs')};
+  q.onsuccess=()=>ok(q.result);q.onerror=()=>ng(q.error)});return idbh}
+async function op(store,mode,fn){const d=await idb();return new Promise((ok,ng)=>{const t=d.transaction(store,mode),r=fn(t.objectStore(store));t.oncomplete=()=>ok(r&&r.result);t.onerror=()=>ng(t.error);t.onabort=()=>ng(t.error)})}
+const newId=p=>p+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+async function loadRecs(){const all=await op('recs','readonly',s2=>s2.getAll());recs=(all||[]).sort((p,q)=>(q.createdAt||0)-(p.createdAt||0));renderRecs()}
+function summaryText(){
+  const ci=classify();
+  if(ci){const p=[];ci.forEach((v,i)=>{if(v.kind==='sm'||v.kind==='p')p.push(`${st.spots[i].name||v.auto} ${fmt(v.rf)}`)});
+    laneStatus(ci).forEach(o=>p.push(`${o.label}${o.first?(o.left?'残':'消失'):(o.left?'一致':'なし')}`));return p.join(' / ')}
+  const {out,num}=order();return out.map(i=>`${st.spots[i].name||num[i]} ${fmt(rf(st.spots[i].y))}`).join(' / ');
+}
+function updStoreBtns(){$('store').hidden=false;$('store').disabled=!work||saving;$('store').textContent=curId?'上書き保存':'保存';$('storeNew').hidden=!(work&&curId);$('storeNew').disabled=saving}
+let persistAsked=false;
+async function storeRec(asNew){
+  if(!work||saving)return;saving=true;updStoreBtns();
+  try{
+    if(!persistAsked&&navigator.storage&&navigator.storage.persist){persistAsked=true;try{await navigator.storage.persist()}catch(e){}}
+    let img=curImg,oldImg=null;
+    if(asNew||imgDirty||!img){
+      const blob=await new Promise(r=>hiRes().c.toBlob(r,'image/jpeg',.9));
+      const id=newId('i');await op('imgs','readwrite',s2=>s2.put(blob,id));
+      if(curImg&&!asNew)oldImg=curImg;img=id;
+    }
+    const now=Date.now(),id=(asNew||!curId)?newId('r'):curId,prev=recs.find(r=>r.id===id);
+    const body={id,title:$('title').value.trim(),solvent:$('solvent').value.trim(),stain:$('stain').value.trim(),memo:$('memo').value,
+      laneMode,laneCfg:JSON.parse(JSON.stringify(laneCfg)),sens,aligned,plateW,plateD,fw:aligned?FW:null,gl:GL,gr:GR,
+      origin:st.origin,front:st.front,lanes:st.lanes||null,spots:st.spots.map(s2=>({x:+s2.x.toFixed(2),y:+s2.y.toFixed(2),name:s2.name||''})),
+      img,summary:summaryText(),createdAt:prev?prev.createdAt:now,updatedAt:now};
+    await op('recs','readwrite',s2=>s2.put(body));
+    curId=id;curImg=img;imgDirty=false;
+    if(oldImg&&oldImg!==img){try{await op('imgs','readwrite',s2=>s2.delete(oldImg));dropThumb(oldImg)}catch(e){}}
+    await loadRecs();toast(asNew?'別の記録として保存しました':'保存しました');
+  }catch(e){toast(e&&e.name==='QuotaExceededError'?'端末の保存容量がいっぱいです。古い記録を削除してください':'保存できませんでした')}
+  finally{saving=false;updStoreBtns();renderRecs()}
+}
+$('store').addEventListener('click',()=>storeRec(false));
+$('storeNew').addEventListener('click',()=>storeRec(true));
+const fmtDate=ms=>{const d=new Date(ms),z=n=>String(n).padStart(2,'0');return `${d.getFullYear()}/${z(d.getMonth()+1)}/${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`};
+const thumbs=new Map();
+function dropThumb(id){const u=thumbs.get(id);if(u){URL.revokeObjectURL(u);thumbs.delete(id)}}
+async function thumbUrl(id){if(thumbs.has(id))return thumbs.get(id);const b=await op('imgs','readonly',s2=>s2.get(id));if(!b)return null;const u=URL.createObjectURL(b);thumbs.set(id,u);return u}
+let armed=null;
+function renderRecs(){
+  const box=$('rlist');if(!box)return;
+  const q=$('rsearch').value.trim().toLowerCase();
+  const list=recs.filter(r=>!q||[r.title,r.solvent,r.stain,r.memo,r.summary].join(' ').toLowerCase().includes(q));
+  box.replaceChildren();
+  if(!list.length){const p=document.createElement('p');p.className='empty2';p.textContent=recs.length?'見つかりませんでした':'まだ保存した記録はありません。測定したら「保存」を押してください。';box.append(p);return}
+  list.forEach(r=>{
+    const el=document.createElement('div');el.className='rec'+(r.id===curId?' cur':'');el.tabIndex=0;el.setAttribute('role','button');
+    const im=document.createElement('img');im.alt='';if(r.img)thumbUrl(r.img).then(u=>{if(u)im.src=u}).catch(()=>{});
+    const t=document.createElement('div');
+    const b=document.createElement('b');b.textContent=r.title||'（記録名なし）';
+    const s1=document.createElement('small');s1.textContent=fmtDate(r.updatedAt||r.createdAt);
+    const s2=document.createElement('small');s2.textContent=[r.solvent,r.stain].filter(Boolean).join('・');
+    const s3=document.createElement('div');s3.className='rf';s3.textContent=r.summary||'';
+    t.append(b,s1,s2,s3);
+    const x=document.createElement('button');x.type='button';x.className='x'+(armed===r.id?' arm':'');x.textContent=armed===r.id?'もう一度で削除':'削除';
+    x.addEventListener('click',async e=>{e.stopPropagation();
+      if(armed!==r.id){armed=r.id;renderRecs();setTimeout(()=>{if(armed===r.id){armed=null;renderRecs()}},4000);return}
+      armed=null;try{await op('recs','readwrite',s2=>s2.delete(r.id));if(r.img){await op('imgs','readwrite',s2=>s2.delete(r.img));dropThumb(r.img)}
+        if(curId===r.id){curId=null;curImg=null;imgDirty=true;updStoreBtns()}await loadRecs();toast('記録を削除しました')}catch(e2){toast('削除できませんでした')}});
+    el.append(im,t,x);
+    const open=()=>openRec(r);el.addEventListener('click',open);el.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();open()}});
+    box.append(el);
+  });
+}
+$('rsearch').addEventListener('input',renderRecs);
+$('toRecs').addEventListener('click',e=>{e.preventDefault();$('records').scrollIntoView({behavior:'smooth'})});
+async function openRec(r){
+  const u=r.img?await thumbUrl(r.img).catch(()=>null):null;
+  if(!u){toast('この記録の画像が見つかりません');return}
+  const img=new Image();
+  img.onload=()=>{
+    raw=document.createElement('canvas');raw.width=img.naturalWidth;raw.height=img.naturalHeight;raw.getContext('2d').drawImage(img,0,0);
+    rawMean='#888';
+    plateW=r.plateW||plateW;plateD=r.plateD||plateD;$('pw').value=plateW;$('pd').value=plateD;setPlate();
+    laneMode=r.laneMode||'3';$('laneMode').value=laneMode;if(Array.isArray(r.laneCfg)&&r.laneCfg.length){laneCfg=r.laneCfg.map(c=>({name:c.name||'',role:c.role||'skip',code:c.code||''}));renderLaneUI()}
+    sens=r.sens||sens;$('sens').value=String(sens);
+    aligned=!!r.aligned;
+    if(aligned){if(r.fw)FW=r.fw;if(r.gl!=null){GL=r.gl;GR=r.gr}M=new DOMMatrix().scale(FW/raw.width);work=document.createElement('canvas');work.width=FW;work.height=FH;renderFrame()}
+    else work=raw;
+    st={origin:r.origin,front:r.front,spots:(r.spots||[]).map(s2=>({x:s2.x,y:s2.y,name:s2.name||''})),lanes:normLanes(r.lanes)};
+    hist.length=0;sel=-1;phase='measure';
+    $('title').value=r.title||'';$('solvent').value=r.solvent||'';$('stain').value=r.stain||'';$('memo').value=r.memo||'';drawChips();
+    curId=r.id;curImg=r.img;imgDirty=false;
+    $('empty').hidden=true;view.hidden=false;document.body.classList.remove('noimg');resetView();showPhase();setMode('spot');fit();renderTable();updStoreBtns();renderRecs();
+    window.scrollTo({top:0,behavior:'smooth'});toast('記録を開きました');
+  };
+  img.onerror=()=>toast('画像を読み込めませんでした');
+  img.src=u;
+}
+/* ---------- バックアップ（記録と画像を1つのファイルに） ---------- */
+const blobToDataURL=b=>new Promise((ok,ng)=>{const f=new FileReader();f.onload=()=>ok(f.result);f.onerror=()=>ng(f.error);f.readAsDataURL(b)});
+async function saveFile(blob,name){ // スマホは共有シート（写真・ファイルに保存）、PCはダウンロード
+  const file=new File([blob],name,{type:blob.type});
+  if(matchMedia('(pointer:coarse)').matches&&navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file]});return true}catch(e){if(e&&e.name==='AbortError')return false}}
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},2000);return true;
+}
+$('bkOut').addEventListener('click',async()=>{
+  if(!recs.length){toast('書き出す記録がありません');return}
+  try{const out=[];for(const r of recs){const b=r.img?await op('imgs','readonly',s2=>s2.get(r.img)):null;out.push({...r,image:b?await blobToDataURL(b):null})}
+    const blob=new Blob([JSON.stringify({app:'tlc-rf',version:1,exportedAt:Date.now(),records:out})],{type:'application/json'});
+    if(await saveFile(blob,`TLC_backup_${today()}.json`))toast(`${out.length}件の記録を書き出しました`)}catch(e){toast('書き出せませんでした')}
+});
+$('bkIn').addEventListener('click',()=>$('bkFile').click());
+$('bkFile').addEventListener('change',async()=>{
+  const f=$('bkFile').files[0];$('bkFile').value='';if(!f)return;
+  try{const data=JSON.parse(await f.text());if(!data||data.app!=='tlc-rf'||!Array.isArray(data.records))throw 0;
+    let n=0,skip=0;
+    for(const r of data.records){if(!r||!r.id)continue;const cur=recs.find(x=>x.id===r.id);
+      if(cur&&(cur.updatedAt||0)>=(r.updatedAt||0)){skip++;continue}
+      const {image,...body}=r;
+      if(image){const b=await (await fetch(image)).blob();const id=body.img||newId('i');await op('imgs','readwrite',s2=>s2.put(b,id));body.img=id;dropThumb(id)}
+      await op('recs','readwrite',s2=>s2.put(body));n++}
+    await loadRecs();toast(`${n}件を読み込みました${skip?`（${skip}件は同じか新しい記録があるので省略）`:''}`)}
+  catch(e){toast('このファイルは読み込めませんでした')}
+});
+async function initStore(){
+  $('records').hidden=false;$('toRecs').hidden=false;updStoreBtns();
+  try{await loadRecs();let note='この端末のブラウザ内に保存されます。端末の変更やデータ消去に備えて、ときどきバックアップしてください';
+    if(navigator.storage&&navigator.storage.estimate){const e=await navigator.storage.estimate();if(e&&e.usage!=null)note+=`（使用量 ${(e.usage/1048576).toFixed(1)} MB）`}
+    $('rnote').textContent=note}
+  catch(e){$('rnote').textContent='この環境では記録を保存できません（プライベートブラウズなど）';$('store').hidden=true}
+}
+/* ---------- アプリ内カメラ（ガイド枠を重ねて撮影） ---------- */
+let camStream=null,facing='environment',camGuide=null;
+async function openCamera(){
+  if(!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia)){cam.click();return}
+  try{
+    camStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:facing},width:{ideal:2560},height:{ideal:1920}},audio:false});
+    const v=$('camVideo');v.srcObject=camStream;$('camView').hidden=false;document.body.style.overflow='hidden';
+    await v.play().catch(()=>{});drawCamGuide();
+  }catch(e){closeCamera();toast('カメラを使えませんでした。端末のカメラで撮影します');cam.click()}
+}
+function closeCamera(){if(camStream){camStream.getTracks().forEach(t=>t.stop());camStream=null}$('camView').hidden=true;document.body.style.overflow=''}
+function videoRect(){ // object-fit:contain で実際に映像が映っている範囲
+  const v=$('camVideo'),r=v.getBoundingClientRect(),vw=v.videoWidth||16,vh=v.videoHeight||9,k=Math.min(r.width/vw,r.height/vh);
+  return{x:r.left+(r.width-vw*k)/2,y:r.top+(r.height-vh*k)/2,w:vw*k,h:vh*k,k}}
+function drawCamGuide(){
+  if($('camView').hidden)return;const c=$('camOverlay'),vr=videoRect(),dpr=devicePixelRatio||1;
+  c.style.left='0px';c.style.top='0px';c.style.width=innerWidth+'px';c.style.height=innerHeight+'px';c.width=innerWidth*dpr;c.height=innerHeight*dpr;
+  const g=c.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,innerWidth,innerHeight);
+  // ガイド枠（FW×FH）を映像の中央に、縦の9割に収める
+  const s2=Math.min(vr.w*.92/FW,vr.h*.9/FH),fx=vr.x+(vr.w-FW*s2)/2,fy=vr.y+(vr.h-FH*s2)/2;camGuide={fx,fy,s:s2,vr};
+  g.fillStyle='rgba(0,0,0,.42)';const W2=innerWidth,H2=innerHeight,fw=FW*s2,fh=FH*s2; // 枠の外も暗く
+  g.fillRect(0,0,W2,fy);g.fillRect(0,fy+fh,W2,H2-fy-fh);g.fillRect(0,fy,fx,fh);g.fillRect(fx+fw,fy,W2-fx-fw,fh);
+  g.save();g.translate(fx,fy);drawGuides(g,s2,fw);g.restore();
+  requestAnimationFrame(()=>{if(camStream)drawCamGuide()});
+}
+$('camClose').addEventListener('click',closeCamera);
+$('camFlip').addEventListener('click',async()=>{facing=facing==='environment'?'user':'environment';closeCamera();await openCamera()});
+$('camSnap').addEventListener('click',()=>{
+  const v=$('camVideo');if(!v.videoWidth||!camGuide)return;
+  const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;c.getContext('2d').drawImage(v,0,0);
+  const {fx,fy,s:s2,vr}=camGuide,k=vr.k; // 画面上のガイド枠 → 映像の画素
+  const x0=(fx-vr.x)/k,y0=(fy-vr.y)/k,sc=s2/k; // 映像1画素 = 枠の 1/sc ... 枠座標 = (映像 - 枠左上) / (s2/k)
+  const preset=new DOMMatrix().scale(1/sc).translate(-x0,-y0);
+  closeCamera();setImage(c,preset);
+});
+addEventListener('resize',()=>{if(camStream)drawCamGuide()});
+/* ---------- 入力まわり ---------- */
+const file=$('file');
+[$('pick'),$('pick2')].forEach(b=>b.addEventListener('click',()=>file.click()));
+// カメラ：アプリ内カメラ（使えないときは端末のカメラアプリ／ファイル選択）
+const cam=$('cam');
+[$('shoot'),$('shoot2')].forEach(b=>b.addEventListener('click',openCamera));
+cam.addEventListener('change',()=>{loadFile(cam.files[0]);cam.value=''});
+
+file.addEventListener('change',()=>{loadFile(file.files[0]);file.value=''});
+$('sample').addEventListener('click',makeSample);
+$('auto').addEventListener('click',()=>runAuto());
+$('pw').value=plateW;$('pd').value=plateD;
+function onPlate(){const w=+$('pw').value,d=+$('pd').value;if(!(w>0&&d>0))return;
+  plateW=w;plateD=d;try{localStorage.setItem('tlc-plate',JSON.stringify({w,d}))}catch(e){}
+  setPlate();if(raw&&phase==='align'){M=guess();work=null;startAlign()}}
+$('pw').addEventListener('change',onPlate);$('pd').addEventListener('change',onPlate);
+$('laneMode').addEventListener('change',e=>{laneMode=e.target.value;if(work&&phase==='measure')runAuto();else draw()});
+$('sens').addEventListener('change',e=>{sens=+e.target.value;if(work&&phase==='measure')runAuto()});
+// ドロップはページ全体で受け付ける（枠の外に落としても読み込む）
+let dragDepth=0;
+const hasFiles=e=>e.dataTransfer&&Array.from(e.dataTransfer.types||[]).includes('Files');
+window.addEventListener('dragenter',e=>{if(!hasFiles(e))return;e.preventDefault();dragDepth++;document.body.classList.add('dragging')});
+window.addEventListener('dragover',e=>{if(!hasFiles(e))return;e.preventDefault();e.dataTransfer.dropEffect='copy'});
+window.addEventListener('dragleave',e=>{if(!hasFiles(e))return;dragDepth=Math.max(0,dragDepth-1);if(!dragDepth)document.body.classList.remove('dragging')});
+window.addEventListener('drop',e=>{e.preventDefault();dragDepth=0;document.body.classList.remove('dragging');const f=pickImage(e.dataTransfer&&e.dataTransfer.files);f?loadFile(f):toast('画像ファイルが見つかりませんでした')});
+// 貼り付け（Ctrl+V / ⌘V）でも読み込む
+window.addEventListener('paste',e=>{if(e.target&&e.target.tagName==='INPUT')return;const items=Array.from((e.clipboardData&&e.clipboardData.files)||[]);const f=pickImage(items);if(f){e.preventDefault();loadFile(f)}});
+function pickImage(list){const a=Array.from(list||[]);return a.find(isImage)||null}
+function isImage(f){return (f.type&&f.type.startsWith('image/'))||/\.(jpe?g|png|gif|webp|bmp|heic|heif|tiff?)$/i.test(f.name||'')}
+const ro=new ResizeObserver(()=>fit());ro.observe(stage);
+setMode('origin');
+
+initStore();
+$('save').hidden=false;
+if('serviceWorker' in navigator&&location.protocol!=='file:'){navigator.serviceWorker.register('sw.js').catch(()=>{})}
+}
+</script>
+</body>
+</html>
